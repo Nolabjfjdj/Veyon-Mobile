@@ -116,12 +116,33 @@ function createToken(): string {
   return toBase64Url(randomBytes(32));
 }
 
-async function getPepperKey(env: Env): Promise<CryptoKey> {
+function getPepperBytes(env: Env): Uint8Array {
   const raw = fromBase64Url(env.AUTH_PEPPER);
   if (raw.length !== 32) {
     throw new Error("AUTH_PEPPER must be a base64url-encoded 32-byte secret.");
   }
-  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+  return raw;
+}
+
+async function getPepperKey(env: Env): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", getPepperBytes(env), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+async function keyedHash(value: string, env: Env): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    getPepperBytes(env),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+  return toBase64Url(new Uint8Array(digest));
+}
+
+async function fakeLoginSalt(username: string, env: Env): Promise<string> {
+  const digest = fromBase64Url(await keyedHash("login-salt:" + username, env));
+  return toBase64Url(digest.slice(0, 16));
 }
 
 async function encryptVerifier(verifier: Uint8Array, env: Env): Promise<{ ciphertext: string; iv: string }> {
@@ -274,7 +295,7 @@ async function createLoginChallenge(request: Request, env: Env): Promise<Respons
 
   const id = crypto.randomUUID();
   const challenge = toBase64Url(randomBytes(32));
-  const salt = user?.password_salt ?? toBase64Url(randomBytes(16));
+  const salt = user?.password_salt ?? await fakeLoginSalt(username, env);
   const now = Date.now();
 
   await env.DB.prepare(
@@ -379,7 +400,7 @@ async function createPairing(env: Env, userId: number): Promise<Response> {
 
   await env.DB.prepare(
     "INSERT INTO pairing_codes (code_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)"
-  ).bind(await sha256(code), userId, now, now + PAIRING_LIFETIME).run();
+  ).bind(await keyedHash("pairing:" + code, env), userId, now, now + PAIRING_LIFETIME).run();
 
   return response({
     code,
@@ -401,7 +422,7 @@ async function enrollAgent(request: Request, env: Env): Promise<Response> {
     return response({ error: "invalid_input" }, 400);
   }
 
-  const codeHash = await sha256(code);
+  const codeHash = await keyedHash("pairing:" + code, env);
   const now = Date.now();
   const pairing = await env.DB.prepare(
     "SELECT user_id FROM pairing_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?"
