@@ -51,7 +51,7 @@ The client derives the password verifier locally so the Worker does not spend it
 
 The Worker encrypts the verifier at rest using the `AUTH_PEPPER` secret and verifies one-time challenge proofs. The plaintext password is never sent to the Worker. Unknown usernames receive deterministic fake salts so the challenge endpoint does not reveal account existence through repeated salt requests.
 
-Sessions last 30 days. The Worker stores only a SHA-256 hash of each session token.
+Sessions last 30 days. The Worker stores only a SHA-256 hash of each session token. Login challenge creation is limited to 10 attempts per IP per 15 minutes, and login proof verification is limited to 20 attempts per IP per 15 minutes.
 
 ### Pairing and device enrollment
 
