@@ -541,6 +541,11 @@ async function registerAccountIdentityKey(request: Request, env: Env, userId: nu
   await env.DB.prepare(
     "UPDATE users SET identity_public_key = ? WHERE id = ? AND identity_public_key IS NULL"
   ).bind(publicKey, userId).run();
+  const saved = await env.DB.prepare(
+    "SELECT identity_public_key FROM users WHERE id = ?"
+  ).bind(userId).first<{ identity_public_key: string | null }>();
+  if (saved?.identity_public_key !== publicKey)
+    return response({ error: "identity_key_already_registered" }, 409);
   return response({ registered: true }, 201);
 }
 
@@ -561,6 +566,11 @@ async function registerDeviceIdentityKey(request: Request, env: Env): Promise<Re
   await env.DB.prepare(
     "UPDATE devices SET identity_public_key = ? WHERE id = ? AND identity_public_key IS NULL"
   ).bind(publicKey, device.id).run();
+  const saved = await env.DB.prepare(
+    "SELECT identity_public_key FROM devices WHERE id = ?"
+  ).bind(device.id).first<{ identity_public_key: string | null }>();
+  if (saved?.identity_public_key !== publicKey)
+    return response({ error: "identity_key_already_registered" }, 409);
   return response({ registered: true }, 201);
 }
 
