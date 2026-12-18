@@ -8,7 +8,7 @@ internal sealed record DecryptedFrame(byte Type, ulong Sequence, byte[] Payload)
 internal sealed class SecureFrameCodec : IDisposable
 {
     public const int MaximumRelayFrameBytes = 256 * 1024;
-    public const int HeaderBytes = 10;
+    public const int HeaderBytes = 26;
     public const int TagBytes = 16;
     public const int MaximumPlaintextBytes = MaximumRelayFrameBytes - HeaderBytes - TagBytes;
 
@@ -51,7 +51,8 @@ internal sealed class SecureFrameCodec : IDisposable
         var frame = new byte[HeaderBytes + plaintext.Length + TagBytes];
         frame[0] = ProtocolVersion;
         frame[1] = type;
-        BinaryPrimitives.WriteUInt64BigEndian(frame.AsSpan(2, 8), _sendSequence);
+        _sessionId.CopyTo(frame, 2);
+        BinaryPrimitives.WriteUInt64BigEndian(frame.AsSpan(18, 8), _sendSequence);
 
         var nonce = BuildNonce(_sendNoncePrefix, _sendSequence);
         var associatedData = BuildAssociatedData(frame.AsSpan(0, HeaderBytes));
@@ -79,7 +80,10 @@ internal sealed class SecureFrameCodec : IDisposable
         if (frame[0] != ProtocolVersion || frame[1] == 0)
             throw new InvalidDataException("Unsupported encrypted frame header.");
 
-        var sequence = BinaryPrimitives.ReadUInt64BigEndian(frame.Slice(2, 8));
+        if (!CryptographicOperations.FixedTimeEquals(frame.Slice(2, 16), _sessionId))
+            throw new CryptographicException("Encrypted frame belongs to another session.");
+
+        var sequence = BinaryPrimitives.ReadUInt64BigEndian(frame.Slice(18, 8));
         if (sequence != _receiveSequence || _receiveSequence == ulong.MaxValue)
             throw new InvalidDataException("Unexpected or replayed encrypted frame sequence.");
 
