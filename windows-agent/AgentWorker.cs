@@ -9,13 +9,54 @@ internal sealed class AgentWorker(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var config = AgentConfigStore.Load();
+        AgentIdentityStore.Ensure(config);
+        AgentConfigStore.Save(config);
+
         var server = new Uri(config.Server, UriKind.Absolute);
         var token = AgentConfigStore.UnprotectToken(config.ProtectedToken);
 
+        var identityTask = RunIdentityRegistrationLoopAsync(server, token, config.IdentityPublicKey, stoppingToken);
         var heartbeatTask = RunHeartbeatLoopAsync(server, token, stoppingToken);
         var relayTask = RunRelayLoopAsync(server, config.DeviceId, token, stoppingToken);
 
-        await Task.WhenAll(heartbeatTask, relayTask);
+        await Task.WhenAll(identityTask, heartbeatTask, relayTask);
+    }
+
+    private async Task RunIdentityRegistrationLoopAsync(
+        Uri server,
+        string token,
+        string publicKey,
+        CancellationToken cancellationToken)
+    {
+        var delay = TimeSpan.FromSeconds(5);
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await CloudClient.RegisterDeviceIdentityKeyAsync(server, token, publicKey, cancellationToken);
+                logger.LogInformation("Clé publique d'identité enregistrée auprès du cloud.");
+                return;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning("Enregistrement de la clé d'identité impossible : {Message}", exception.Message);
+            }
+
+            try
+            {
+                await Task.Delay(delay, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 300));
+        }
     }
 
     private async Task RunHeartbeatLoopAsync(Uri server, string token, CancellationToken cancellationToken)
