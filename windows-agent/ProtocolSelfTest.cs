@@ -10,6 +10,7 @@ internal static class ProtocolSelfTest
         try
         {
             TestPersistentAgentIdentity();
+            TestAuthenticatedHandshake();
             using var clientEphemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             using var agentEphemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             var clientPublic = clientEphemeral.ExportSubjectPublicKeyInfo();
@@ -91,6 +92,67 @@ internal static class ProtocolSelfTest
             Console.Error.WriteLine("Protocol self-test failed: " + exception.Message);
             return 1;
         }
+    }
+
+
+    private static void TestAuthenticatedHandshake()
+    {
+        const long accountId = 42;
+        const string deviceId = "a18d50ca-6b62-4d3e-9e3b-0c3f56a2f6d1";
+        using var accountIdentity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var agentIdentity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var mobile = RelayHandshake.CreateMobileHello(accountId, deviceId, accountIdentity);
+        using var agent = RelayHandshake.AcceptMobileHello(
+            mobile.Hello, accountId, deviceId, accountIdentity, agentIdentity);
+
+        using var agentPublic = ECDsa.Create();
+        var agentPublicBytes = agentIdentity.ExportSubjectPublicKeyInfo();
+        try
+        {
+            agentPublic.ImportSubjectPublicKeyInfo(agentPublicBytes, out var bytesRead);
+            if (bytesRead != agentPublicBytes.Length)
+                throw new CryptographicException("Invalid agent identity SPKI.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(agentPublicBytes);
+        }
+
+        using var mobileCodec = RelayHandshake.CompleteAgentResponse(
+            mobile, agent.Response, agentPublic, out var mobileTranscriptHash);
+        try
+        {
+            if (!CryptographicOperations.FixedTimeEquals(mobileTranscriptHash, agent.TranscriptHash))
+                throw new CryptographicException("Handshake transcript hashes differ.");
+
+            var mobileConfirmation = RelayHandshake.CreateKeyConfirmation(mobileCodec, 0x01, mobileTranscriptHash);
+            try
+            {
+                RelayHandshake.VerifyKeyConfirmation(agent.Codec, mobileConfirmation, 0x01, agent.TranscriptHash);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(mobileConfirmation);
+            }
+
+            var agentConfirmation = RelayHandshake.CreateKeyConfirmation(agent.Codec, 0x02, agent.TranscriptHash);
+            try
+            {
+                RelayHandshake.VerifyKeyConfirmation(mobileCodec, agentConfirmation, 0x02, mobileTranscriptHash);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(agentConfirmation);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(mobileTranscriptHash);
+        }
+
+        Console.WriteLine("PASS: signed mobile and agent handshake");
+        Console.WriteLine("PASS: transcript-bound ECDH and HKDF key agreement");
+        Console.WriteLine("PASS: mutual encrypted key confirmation");
     }
 
     private static void TestPersistentAgentIdentity()
