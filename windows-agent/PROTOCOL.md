@@ -47,6 +47,57 @@ The mobile implementation must use the same curves, encodings, byte order, HKDF 
 
 The handshake is not active merely because the frame codec exists. Do not accept control messages until identity-key registration, authenticated key lookup, canonical transcript encoding, signature verification, and cross-platform test vectors are implemented.
 
+### Canonical handshake wire encoding
+
+All handshake messages are binary and use network byte order (big-endian) for integer lengths and IDs. No JSON, optional fields, padding, or trailing bytes are permitted. Device IDs are exactly 36 lowercase ASCII characters in canonical UUID format.
+
+The mobile hello (message type `0x01`) has this exact layout:
+
+| Field | Bytes | Encoding |
+|---|---:|---|
+| Message type | 1 | `0x01` |
+| Protocol version | 1 | `0x01` |
+| Account ID | 8 | Unsigned big-endian integer; must be non-zero |
+| Device ID | 36 | Canonical lowercase UUID ASCII |
+| Session ID | 16 | Random bytes |
+| Mobile nonce | 32 | Random bytes |
+| Mobile ephemeral SPKI length | 2 | Unsigned big-endian |
+| Mobile ephemeral SPKI | variable | P-256 SubjectPublicKeyInfo DER |
+| Signature length | 2 | Unsigned big-endian |
+| Mobile signature | variable | ECDSA P-256 / SHA-256, DER |
+
+The mobile signature covers the UTF-8 domain separator `Veyon-Mobile/relay/v1/mobile-hello` immediately followed by every hello byte from message type through the end of the mobile ephemeral SPKI. The signature-length field and signature itself are excluded.
+
+The agent response (message type `0x02`) has this exact layout:
+
+| Field | Bytes | Encoding |
+|---|---:|---|
+| Message type | 1 | `0x02` |
+| Protocol version | 1 | `0x01` |
+| Account ID | 8 | Same account ID as the hello |
+| Device ID | 36 | Same device ID as the hello |
+| Session ID | 16 | Same session ID as the hello |
+| Mobile nonce | 32 | Exact nonce from the hello |
+| Agent nonce | 32 | Fresh random bytes |
+| Mobile ephemeral SPKI length | 2 | Unsigned big-endian |
+| Mobile ephemeral SPKI | variable | Exact SPKI from the hello |
+| Agent ephemeral SPKI length | 2 | Unsigned big-endian |
+| Agent ephemeral SPKI | variable | Fresh P-256 SubjectPublicKeyInfo DER |
+| Signature length | 2 | Unsigned big-endian |
+| Agent signature | variable | ECDSA P-256 / SHA-256, DER |
+
+The agent signature covers the UTF-8 domain separator `Veyon-Mobile/relay/v1/agent-response`, the complete mobile hello including its signature, and the agent response bytes from message type through the end of the agent ephemeral SPKI. The response signature-length field and signature itself are excluded.
+
+Each SPKI length must be between 1 and 512 bytes. Each DER signature length must be between 8 and 128 bytes. Implementations must reject unknown versions, wrong message types, invalid UUIDs, zero account IDs, invalid P-256 keys, invalid signatures, mismatched echoed fields, truncated messages, oversized lengths, and trailing bytes.
+
+The canonical transcript used by HKDF is the complete mobile hello bytes concatenated with the complete agent response bytes, including both signatures and their length fields. Its SHA-256 digest is the HKDF salt. The info string and 72-byte key schedule are exactly as specified above.
+
+### Key confirmation
+
+After deriving the session keys, the mobile sends an encrypted frame of type `0x03`. Its 33-byte plaintext is the role byte `0x01` followed by the 32-byte transcript hash. The agent must decrypt it and compare the hash in constant time before considering the session authenticated. The agent then responds with an encrypted frame of type `0x03`, containing role byte `0x02` followed by the same transcript hash. The mobile must validate this response before sending any application message. A role mismatch, hash mismatch, decryption failure, or unexpected frame type aborts the session.
+
+No application message type from `0x10` upward may be processed before both key-confirmation steps complete.
+
 ## Encrypted binary frame
 
 The relay accepts binary frames up to 262,144 bytes. Version 1 encrypted frames use this exact layout:
