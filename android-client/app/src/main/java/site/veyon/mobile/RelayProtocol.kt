@@ -75,7 +75,10 @@ internal class MobileHandshake private constructor(
     fun complete(agentResponse: ByteArray, agentIdentitySpki: ByteArray): MobileSession {
         check(!completed) { "Handshake state has already been consumed." }
         try {
+            requireP256Spki(agentIdentitySpki)
             val parsed = parseAgentResponse(agentResponse)
+            requireP256Spki(parsed.mobileSpki)
+            requireP256Spki(parsed.agentSpki)
             require(parsed.accountId == accountId) { "Agent account ID mismatch." }
             require(parsed.deviceId == deviceId) { "Agent device ID mismatch." }
             require(parsed.sessionId.contentEqualsConstantTime(sessionId)) { "Agent session ID mismatch." }
@@ -109,6 +112,7 @@ internal class MobileHandshake private constructor(
             )
             val sharedSecret = agreement.generateSecret()
             try {
+                require(sharedSecret.size == 32) { "ECDH returned an invalid P-256 secret length." }
                 val material = hkdfSha256(sharedSecret, transcriptHash, KEY_SCHEDULE_INFO, 72)
                 try {
                     val codec = SecureFrameCodec(
@@ -245,6 +249,18 @@ internal class MobileHandshake private constructor(
                 accountId, deviceId, sessionId, mobileNonce, mobileSpki, agentSpki,
                 data.copyOfRange(offset, data.size), prefixLength
             )
+        }
+
+        private fun requireP256Spki(encoded: ByteArray) {
+            val prefix = byteArrayOf(
+                0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86.toByte(),
+                0x48, 0xce.toByte(), 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+                0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x03, 0x01, 0x07,
+                0x03, 0x42, 0x00, 0x04
+            )
+            require(encoded.size == 91 && encoded.copyOfRange(0, prefix.size).contentEquals(prefix)) {
+                "Public key must be a P-256 SubjectPublicKeyInfo key."
+            }
         }
 
         private fun readU16(data: ByteArray, offset: Int): Int {
