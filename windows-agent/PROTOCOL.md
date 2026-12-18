@@ -1,6 +1,6 @@
 # Veyon-Mobile encrypted relay protocol
 
-Status: authenticated handshake primitives and session-bound encrypted frame codec are implemented and covered by Windows self-tests. WebSocket handshake integration and mobile implementations are not implemented. Remote control must remain disabled until every phase below is implemented and independently tested.
+Status: authenticated handshake primitives, session-bound encrypted frame codec, and Windows-agent WebSocket handshake integration are implemented and covered by Windows self-tests. Android and iOS implementations are not implemented. Application-level remote control remains disabled until mobile interoperability and the application protocol are implemented and independently tested.
 
 ## Security goals and boundaries
 
@@ -45,7 +45,7 @@ The mobile implementation must use the same curves, encodings, byte order, HKDF 
    - bytes 68..71: agent-to-mobile 4-byte nonce prefix.
 10. Each side creates a fresh session frame codec and erases the ephemeral private key and raw shared secret as soon as key derivation is complete.
 
-The handshake is not active merely because the frame codec exists. Do not accept control messages until identity-key registration, authenticated key lookup, canonical transcript encoding, signature verification, and cross-platform test vectors are implemented.
+The Windows agent now accepts signed mobile hello messages on its outbound WebSocket, validates the account identity and device binding, sends the signed response, and verifies the mobile's encrypted key confirmation before returning its own confirmation. It keeps a separate codec for each session, caps concurrent sessions at four, and expires stale sessions after 30 minutes when a new handshake arrives. This Windows transport has not yet been tested against a real mobile client. Do not accept control messages until Android and iOS implement the exact wire protocol and cross-platform test vectors pass.
 
 ### Canonical handshake wire encoding
 
@@ -135,6 +135,6 @@ Handshake frames are signed but not yet encrypted. All application data types fr
 
 ## Implemented code
 
-SecureFrameCodec.cs implements the version-1 encrypted frame format, AES-256-GCM authentication, explicit session IDs for multiplexing, per-direction sequence counters, session-bound AAD, replay rejection, and key-buffer cleanup. RelayHandshake.cs implements the canonical signed handshake primitives and mutual encrypted key confirmation. The Windows self-test exercises both handshake roles in-process; the WebSocket transport is not yet wired to these primitives.
+SecureFrameCodec.cs implements the version-1 encrypted frame format, AES-256-GCM authentication, explicit session IDs for multiplexing, per-direction sequence counters, session-bound AAD, replay rejection, and key-buffer cleanup. RelayHandshake.cs implements the canonical signed handshake primitives and mutual encrypted key confirmation. CloudClient.cs wires the handshake into the Windows agent's outbound WebSocket relay and maintains per-mobile session codecs. The Windows self-test exercises both handshake roles in-process; a live Cloudflare relay and cross-platform mobile handshake have not yet been tested.
 
 ProtocolSelfTest.cs checks P-256 ECDH agreement, HKDF output agreement, bidirectional AES-GCM frames, tamper detection, and replay rejection. This self-test does not replace a cross-platform mobile test or a complete authenticated handshake.
