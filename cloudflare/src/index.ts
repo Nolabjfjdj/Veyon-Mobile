@@ -578,10 +578,14 @@ async function getAccountIdentityKey(request: Request, env: Env): Promise<Respon
   const device = await authenticateDevice(request, env);
   if (!device) return response({ error: "unauthorized" }, 401);
   const account = await env.DB.prepare(
-    "SELECT identity_public_key FROM users WHERE id = ?"
-  ).bind(device.user_id).first<{ identity_public_key: string | null }>();
+    "SELECT id, identity_public_key FROM users WHERE id = ?"
+  ).bind(device.user_id).first<{ id: number; identity_public_key: string | null }>();
   if (!account?.identity_public_key) return response({ error: "identity_key_not_registered" }, 404);
-  return response({ publicKey: account.identity_public_key, algorithm: "ECDSA-P256-SHA256" });
+  return response({
+    accountId: account.id,
+    publicKey: account.identity_public_key,
+    algorithm: "ECDSA-P256-SHA256"
+  });
 }
 
 async function getDeviceIdentityKey(env: Env, userId: number, deviceId: string): Promise<Response> {
