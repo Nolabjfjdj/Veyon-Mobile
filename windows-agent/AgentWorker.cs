@@ -16,10 +16,60 @@ internal sealed class AgentWorker(
         var token = AgentConfigStore.UnprotectToken(config.ProtectedToken);
 
         var identityTask = RunIdentityRegistrationLoopAsync(server, token, config.IdentityPublicKey, stoppingToken);
+        var accountKeyTask = RunAccountIdentityKeyLookupLoopAsync(server, token, config, stoppingToken);
         var heartbeatTask = RunHeartbeatLoopAsync(server, token, stoppingToken);
         var relayTask = RunRelayLoopAsync(server, config.DeviceId, token, stoppingToken);
 
-        await Task.WhenAll(identityTask, heartbeatTask, relayTask);
+        await Task.WhenAll(identityTask, accountKeyTask, heartbeatTask, relayTask);
+    }
+
+    private async Task RunAccountIdentityKeyLookupLoopAsync(
+        Uri server,
+        string token,
+        AgentConfig config,
+        CancellationToken cancellationToken)
+    {
+        var delay = TimeSpan.FromSeconds(5);
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                var publicKey = await CloudClient.GetAccountIdentityKeyAsync(server, token, cancellationToken);
+                if (publicKey is not null)
+                {
+                    AgentIdentityStore.ValidatePublicKey(publicKey);
+                    if (!string.IsNullOrEmpty(config.AccountIdentityPublicKey) &&
+                        !string.Equals(config.AccountIdentityPublicKey, publicKey, StringComparison.Ordinal))
+                        throw new CryptographicException("La clé publique du compte a changé. Vérification manuelle nécessaire.");
+
+                    config.AccountIdentityPublicKey = publicKey;
+                    AgentConfigStore.Save(config);
+                    logger.LogInformation("Clé publique du compte propriétaire récupérée.");
+                    return;
+                }
+
+                logger.LogInformation("En attente de l'enregistrement de la clé publique du compte propriétaire.");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning("Récupération de la clé du compte impossible : {Message}", exception.Message);
+            }
+
+            try
+            {
+                await Task.Delay(delay, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 300));
+        }
     }
 
     private async Task RunIdentityRegistrationLoopAsync(
