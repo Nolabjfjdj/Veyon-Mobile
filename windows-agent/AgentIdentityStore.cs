@@ -44,6 +44,27 @@ internal static class AgentIdentityStore
             throw new CryptographicException("La clé publique ne correspond pas à la clé privée protégée.");
     }
 
+    public static void ValidatePublicKey(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 512 ||
+            value.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-' && character != '_'))
+            throw new CryptographicException("Format de clé publique invalide.");
+
+        var normalized = value.Replace('-', '+').Replace('_', '/');
+        var bytes = Convert.FromBase64String(normalized + new string('=', (4 - normalized.Length % 4) % 4));
+        try
+        {
+            using var key = ECDsa.Create();
+            key.ImportSubjectPublicKeyInfo(bytes, out var bytesRead);
+            if (bytesRead != bytes.Length || key.KeySize != 256)
+                throw new CryptographicException("La clé publique doit être une clé ECDSA P-256 SPKI.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
     public static ECDsa OpenPrivateKey(AgentConfig config)
     {
         if (string.IsNullOrWhiteSpace(config.ProtectedIdentityPrivateKey))
