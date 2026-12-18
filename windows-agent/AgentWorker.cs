@@ -35,15 +35,18 @@ internal sealed class AgentWorker(
         {
             try
             {
-                var publicKey = await CloudClient.GetAccountIdentityKeyAsync(server, token, cancellationToken);
-                if (publicKey is not null)
+                var accountIdentity = await CloudClient.GetAccountIdentityKeyAsync(server, token, cancellationToken);
+                if (accountIdentity is not null)
                 {
-                    AgentIdentityStore.ValidatePublicKey(publicKey);
+                    AgentIdentityStore.ValidatePublicKey(accountIdentity.PublicKey);
+                    if (config.OwnerAccountId != 0 && config.OwnerAccountId != accountIdentity.AccountId)
+                        throw new CryptographicException("Le propriétaire du PC a changé. Vérification manuelle nécessaire.");
                     if (!string.IsNullOrEmpty(config.AccountIdentityPublicKey) &&
-                        !string.Equals(config.AccountIdentityPublicKey, publicKey, StringComparison.Ordinal))
+                        !string.Equals(config.AccountIdentityPublicKey, accountIdentity.PublicKey, StringComparison.Ordinal))
                         throw new CryptographicException("La clé publique du compte a changé. Vérification manuelle nécessaire.");
 
-                    config.AccountIdentityPublicKey = publicKey;
+                    config.OwnerAccountId = accountIdentity.AccountId;
+                    config.AccountIdentityPublicKey = accountIdentity.PublicKey;
                     AgentConfigStore.Save(config);
                     logger.LogInformation("Clé publique du compte propriétaire récupérée.");
                     return;
