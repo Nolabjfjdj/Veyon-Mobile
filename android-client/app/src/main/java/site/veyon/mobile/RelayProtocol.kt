@@ -322,7 +322,7 @@ internal class MobileSession(
         val decrypted = codec.decrypt(frame)
         try {
             require(decrypted.type == 0x03 && decrypted.payload.size == 33)
-            require(decrypted.payload[0] == 0x02)
+            require(decrypted.payload[0] == 0x02.toByte())
             require(decrypted.payload.copyOfRange(1, 33).contentEqualsConstantTime(transcriptHash))
         } finally {
             decrypted.payload.fill(0)
