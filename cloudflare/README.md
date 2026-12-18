@@ -19,9 +19,7 @@ This directory contains the isolated backend for Veyon-Mobile. It does not modif
 
 The relay protocol must forward end-to-end encrypted control payloads. Cloudflare should not receive Windows passwords, desktop screenshots in plaintext, or raw keyboard/mouse events that are not protected by the client protocol.
 
-## Current implementation
-
-Implemented API routes:
+## Implemented API
 
 - `GET /health`
 - `POST /v1/accounts/register`
@@ -34,9 +32,31 @@ Implemented API routes:
 
 Account names are unique usernames (3 to 32 lowercase letters, digits, or underscores). Windows local accounts are not used for Veyon-Mobile authentication.
 
-Password derivation is intended to happen on the client so the Worker can stay within the Free plan's 10 ms CPU limit. The mobile client must generate a 16-byte random salt and derive a 32-byte verifier using PBKDF2-HMAC-SHA-256 with 600,000 iterations. It sends the salt and verifier to account registration. The Worker encrypts the verifier at rest using the `AUTH_PEPPER` secret. For login, the client derives the verifier again and returns an HMAC-SHA-256 proof over the server's one-time challenge.
+### Account registration and login protocol
 
-The Worker never receives the user's plaintext password. A session token or device token is returned only once; only its SHA-256 hash is stored.
+The client derives the password verifier locally so the Worker does not spend its Free-plan CPU budget on password stretching.
+
+1. Generate a cryptographically random 16-byte salt on the client.
+2. Derive a 32-byte verifier with PBKDF2-HMAC-SHA-256, 600,000 iterations, using the password and salt.
+3. Send `POST /v1/accounts/register` with JSON fields `username`, `salt`, and `verifier`. The two binary fields use unpadded base64url encoding.
+4. For login, send `POST /v1/sessions/challenge` with `username`.
+5. Decode the returned `challenge` from base64url. Derive the verifier from the returned `salt` and password. Compute HMAC-SHA-256 using the verifier as the HMAC key and the decoded challenge bytes as the message.
+6. Send `POST /v1/sessions` with `challengeId` and the base64url-encoded HMAC `proof`.
+
+The Worker encrypts the verifier at rest using the `AUTH_PEPPER` secret and verifies one-time challenge proofs. The plaintext password is never sent to the Worker. Unknown usernames receive deterministic fake salts so the challenge endpoint does not reveal account existence through repeated salt requests.
+
+Sessions last 30 days. The Worker stores only a SHA-256 hash of each session token.
+
+### Pairing and device enrollment
+
+1. An authenticated mobile client calls `POST /v1/pairings` with its session bearer token.
+2. The API returns an eight-digit code valid for five minutes. Each account can create at most 20 codes per hour.
+3. The Windows agent sends `POST /v1/agents/enroll` with JSON fields `code` and `name`.
+4. The API consumes the code once, creates a device record, and returns a per-device bearer token.
+5. The agent stores that token securely and calls `POST /v1/agents/heartbeat` with it.
+6. The mobile client calls `GET /v1/devices` with its account session token.
+
+Pairing codes are stored as keyed HMACs, not as plaintext or ordinary unsalted hashes. Device tokens are high-entropy random values; only their SHA-256 hashes are stored.
 
 ## Required secret
 
