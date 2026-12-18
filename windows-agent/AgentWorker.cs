@@ -19,7 +19,7 @@ internal sealed class AgentWorker(
         var identityTask = RunIdentityRegistrationLoopAsync(server, token, config.IdentityPublicKey, stoppingToken);
         var accountKeyTask = RunAccountIdentityKeyLookupLoopAsync(server, token, config, stoppingToken);
         var heartbeatTask = RunHeartbeatLoopAsync(server, token, stoppingToken);
-        var relayTask = RunRelayLoopAsync(server, config.DeviceId, token, stoppingToken);
+        var relayTask = RunRelayLoopAsync(server, config, token, stoppingToken);
 
         await Task.WhenAll(identityTask, accountKeyTask, heartbeatTask, relayTask);
     }
@@ -143,14 +143,14 @@ internal sealed class AgentWorker(
         }
     }
 
-    private async Task RunRelayLoopAsync(Uri server, string deviceId, string token, CancellationToken cancellationToken)
+    private async Task RunRelayLoopAsync(Uri server, AgentConfig config, string token, CancellationToken cancellationToken)
     {
         var delay = TimeSpan.FromSeconds(5);
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                await CloudClient.ConnectRelayAsync(server, deviceId, token, cancellationToken);
+                await CloudClient.ConnectRelayAsync(server, config, token, cancellationToken);
                 delay = TimeSpan.FromSeconds(5);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
