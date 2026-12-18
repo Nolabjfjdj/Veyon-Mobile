@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_salt TEXT NOT NULL,
   verifier_ciphertext TEXT NOT NULL,
   verifier_iv TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  identity_public_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
