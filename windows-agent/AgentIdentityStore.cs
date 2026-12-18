@@ -56,7 +56,9 @@ internal static class AgentIdentityStore
         {
             using var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(bytes, out var bytesRead);
-            if (bytesRead != bytes.Length || key.KeySize != 256)
+            var parameters = key.ExportParameters(false);
+            if (bytesRead != bytes.Length || key.KeySize != 256 ||
+                parameters.Curve.Oid.Value != "1.2.840.10045.3.1.7")
                 throw new CryptographicException("La clé publique doit être une clé ECDSA P-256 SPKI.");
         }
         finally
