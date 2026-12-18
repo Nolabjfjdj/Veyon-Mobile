@@ -1,6 +1,5 @@
 package site.veyon.mobile
 
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -41,28 +40,31 @@ internal class CloudApiClient(baseUrl: URL) {
     }
 
     fun registerAccount(username: String, password: CharArray) {
-        validateUsername(username)
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val verifier = deriveVerifier(password, salt)
         try {
-            request(
-                "/v1/accounts/register",
-                "POST",
-                body = JSONObject()
-                    .put("username", username.lowercase())
-                    .put("salt", Base64Url.encode(salt))
-                    .put("verifier", Base64Url.encode(verifier))
-            )
+            validateUsername(username)
+            val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            val verifier = deriveVerifier(password, salt)
+            try {
+                request(
+                    "/v1/accounts/register",
+                    "POST",
+                    body = JSONObject()
+                        .put("username", username.lowercase())
+                        .put("salt", Base64Url.encode(salt))
+                        .put("verifier", Base64Url.encode(verifier))
+                )
+            } finally {
+                salt.fill(0)
+                verifier.fill(0)
+            }
         } finally {
-            salt.fill(0)
-            verifier.fill(0)
             password.fill('\u0000')
         }
     }
 
     fun login(username: String, password: CharArray): CloudSession {
-        validateUsername(username)
         try {
+            validateUsername(username)
             val challenge = request(
                 "/v1/sessions/challenge",
                 "POST",
@@ -91,7 +93,12 @@ internal class CloudApiClient(baseUrl: URL) {
                     expiresAt = sessionJson.getLong("expiresAt")
                 )
                 require(session.accountId > 0 && session.token.isNotBlank())
-                registerAccountIdentityKey(session.token)
+                try {
+                    registerAccountIdentityKey(session.token)
+                } catch (error: Exception) {
+                    runCatching { request("/v1/sessions/current", "DELETE", session.token) }
+                    throw error
+                }
                 return session
             } finally {
                 verifier.fill(0)
