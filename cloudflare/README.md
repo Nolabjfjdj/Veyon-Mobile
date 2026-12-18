@@ -31,6 +31,10 @@ The relay protocol must forward end-to-end encrypted control payloads. Cloudflar
 - `POST /v1/pairings`
 - `POST /v1/agents/enroll`
 - `POST /v1/agents/heartbeat`
+- `PUT /v1/accounts/identity-key` (one-time account public-key registration)
+- `PUT /v1/agents/identity-key` (one-time device public-key registration)
+- `GET /v1/agents/account-identity-key` (agent retrieves its owner's public key)
+- `GET /v1/devices/{deviceId}/identity-key` (owner retrieves a device public key)
 - `GET /v1/devices`
 - `DELETE /v1/sessions/current`
 - `DELETE /v1/devices/{deviceId}`
@@ -65,6 +69,19 @@ Sessions last 30 days. The Worker stores only a SHA-256 hash of each session tok
 8. The relay forwards binary frames between authenticated connections belonging to the same device owner. Text frames are rejected. Revoking a device deletes its credentials and closes all active relay sockets.
 
 Pairing codes are stored as keyed HMACs, not as plaintext or ordinary unsalted hashes. Device tokens are high-entropy random values; only their SHA-256 hashes are stored.
+
+## Public identity key registry
+
+The API accepts only ECDSA P-256 SubjectPublicKeyInfo (SPKI) public keys encoded as unpadded base64url. Private keys must remain on their respective clients. Account keys are registered with an authenticated account session; device keys are registered with the device bearer token. An agent can retrieve its owner's account public key, and an authenticated owner can retrieve a device public key.
+
+Registration is deliberately one-time: an existing key cannot be silently replaced. To rotate or recover a compromised identity key, revoke and re-enroll the affected device or use a future explicit account-key recovery process. The API does not yet verify handshake signatures, and these endpoints alone do not enable end-to-end encryption.
+
+The schema now includes `users.identity_public_key` and `devices.identity_public_key`. For an already-created D1 database, apply the following migration once before deploying the Worker:
+
+```sql
+ALTER TABLE users ADD COLUMN identity_public_key TEXT;
+ALTER TABLE devices ADD COLUMN identity_public_key TEXT;
+```
 
 ## Required secret
 
