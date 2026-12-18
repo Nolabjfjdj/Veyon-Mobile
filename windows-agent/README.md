@@ -32,7 +32,7 @@ Run the built executable with:
 .\\VeyonMobileAgent.exe protocol-self-test
 ```
 
-This test exercises P-256 ECDH, HKDF-SHA-256, AES-256-GCM in both directions, tamper detection, and replay rejection. It does not test the not-yet-implemented authenticated handshake or mobile interoperability.
+This test exercises DPAPI-protected persistent agent identity creation and reload, P-256 signing-key consistency, P-256 ECDH, HKDF-SHA-256, AES-256-GCM in both directions, tamper detection, and replay rejection. It does not test the not-yet-implemented authenticated handshake or mobile interoperability.
 
 The frame codec and protocol design are documented in [PROTOCOL.md](PROTOCOL.md). The encrypted frame codec is not connected to the relay yet.
 
