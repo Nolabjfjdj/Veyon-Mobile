@@ -513,6 +513,62 @@ async function heartbeat(request: Request, env: Env): Promise<Response> {
 }
 
 
+async function validateIdentityPublicKey(value: unknown): Promise<string | null> {
+  if (typeof value !== "string" || value.length < 80 || value.length > 512 ||
+      !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const encoded = fromBase64Url(value);
+    if (encoded.length < 64 || encoded.length > 384) return null;
+    await crypto.subtle.importKey("spki", encoded, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return toBase64Url(encoded);
+  } catch {
+    return null;
+  }
+}
+
+async function registerAccountIdentityKey(request: Request, env: Env, userId: number): Promise<Response> {
+  const body = await readJson(request);
+  const publicKey = await validateIdentityPublicKey(body?.publicKey);
+  if (!publicKey) return response({ error: "invalid_public_key" }, 400);
+  const result = await env.DB.prepare(
+    "UPDATE users SET identity_public_key = ? WHERE id = ? AND identity_public_key IS NULL"
+  ).bind(publicKey, userId).run();
+  if ((result.meta.changes ?? 0) !== 1) return response({ error: "identity_key_already_registered" }, 409);
+  return response({ registered: true }, 201);
+}
+
+async function registerDeviceIdentityKey(request: Request, env: Env): Promise<Response> {
+  const device = await authenticateDevice(request, env);
+  if (!device) return response({ error: "unauthorized" }, 401);
+  const body = await readJson(request);
+  const publicKey = await validateIdentityPublicKey(body?.publicKey);
+  if (!publicKey) return response({ error: "invalid_public_key" }, 400);
+  const result = await env.DB.prepare(
+    "UPDATE devices SET identity_public_key = ? WHERE id = ? AND identity_public_key IS NULL"
+  ).bind(publicKey, device.id).run();
+  if ((result.meta.changes ?? 0) !== 1) return response({ error: "identity_key_already_registered" }, 409);
+  return response({ registered: true }, 201);
+}
+
+async function getAccountIdentityKey(request: Request, env: Env): Promise<Response> {
+  const device = await authenticateDevice(request, env);
+  if (!device) return response({ error: "unauthorized" }, 401);
+  const account = await env.DB.prepare(
+    "SELECT identity_public_key FROM users WHERE id = ?"
+  ).bind(device.user_id).first<{ identity_public_key: string | null }>();
+  if (!account?.identity_public_key) return response({ error: "identity_key_not_registered" }, 404);
+  return response({ publicKey: account.identity_public_key, algorithm: "ECDSA-P256-SHA256" });
+}
+
+async function getDeviceIdentityKey(env: Env, userId: number, deviceId: string): Promise<Response> {
+  const device = await env.DB.prepare(
+    "SELECT identity_public_key FROM devices WHERE id = ? AND user_id = ?"
+  ).bind(deviceId, userId).first<{ identity_public_key: string | null }>();
+  if (!device) return response({ error: "device_not_found" }, 404);
+  if (!device.identity_public_key) return response({ error: "identity_key_not_registered" }, 404);
+  return response({ publicKey: device.identity_public_key, algorithm: "ECDSA-P256-SHA256" });
+}
+
 async function connectRelay(
   request: Request,
   env: Env,
@@ -619,6 +675,14 @@ export default {
       return heartbeat(request, env);
     }
 
+    if (request.method === "PUT" && url.pathname === "/v1/agents/identity-key") {
+      return registerDeviceIdentityKey(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/v1/agents/account-identity-key") {
+      return getAccountIdentityKey(request, env);
+    }
+
     const relayMatch = /^\/v1\/devices\/([0-9a-f-]{36})\/relay$/i.exec(url.pathname);
     if (relayMatch) {
       return connectRelay(request, env, relayMatch[1]);
@@ -627,6 +691,15 @@ export default {
     const userId = await authenticateSession(request, env);
     if (!userId) {
       return response({ error: "unauthorized" }, 401);
+    }
+
+    if (request.method === "PUT" && url.pathname === "/v1/accounts/identity-key") {
+      return registerAccountIdentityKey(request, env, userId);
+    }
+
+    const identityDeviceMatch = /^\/v1\/devices\/([0-9a-f-]{36})\/identity-key$/i.exec(url.pathname);
+    if (request.method === "GET" && identityDeviceMatch) {
+      return getDeviceIdentityKey(env, userId, identityDeviceMatch[1]);
     }
 
     if (request.method === "POST" && url.pathname === "/v1/pairings") {
