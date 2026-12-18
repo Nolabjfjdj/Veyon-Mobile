@@ -56,8 +56,8 @@ internal static class ProtocolSelfTest
                     try
                     {
                         using var otherSession = new SecureFrameCodec(otherSessionId,
-                            clientMaterial.AsSpan(0, 32), clientMaterial.AsSpan(32, 4),
-                            clientMaterial.AsSpan(36, 32), clientMaterial.AsSpan(68, 4));
+                            clientMaterial.AsSpan(36, 32), clientMaterial.AsSpan(68, 4),
+                            clientMaterial.AsSpan(0, 32), clientMaterial.AsSpan(32, 4));
                         ExpectFailure<CryptographicException>(() => otherSession.Decrypt(requestFrame));
                     }
                     finally
