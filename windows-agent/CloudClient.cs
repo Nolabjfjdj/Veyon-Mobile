@@ -1,0 +1,81 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+
+namespace VeyonMobileAgent;
+
+internal sealed record EnrollmentResult(string DeviceId, string Name, string Token);
+
+internal static class CloudClient
+{
+    private static readonly HttpClient Http = new(new HttpClientHandler
+    {
+        AllowAutoRedirect = false
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(20)
+    };
+
+    public static async Task<EnrollmentResult> EnrollAsync(Uri server, string code, string name)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(server, "/v1/agents/enroll"))
+        {
+            Content = JsonContent.Create(new { code, name })
+        };
+        using var response = await Http.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+        if (response.StatusCode != HttpStatusCode.Created)
+            throw new InvalidOperationException($"Association refusée ({(int)response.StatusCode}).");
+
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var device = root.GetProperty("device");
+        return new EnrollmentResult(
+            device.GetProperty("id").GetString() ?? throw new InvalidDataException("ID PC absent."),
+            device.GetProperty("name").GetString() ?? name,
+            root.GetProperty("token").GetString() ?? throw new InvalidDataException("Jeton absent."));
+    }
+
+    public static async Task HeartbeatAsync(Uri server, string token, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(server, "/v1/agents/heartbeat"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await Http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new InvalidOperationException("L'association de ce PC a été révoquée.");
+        response.EnsureSuccessStatusCode();
+    }
+
+    public static async Task ConnectRelayAsync(
+        Uri server,
+        string deviceId,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        var relayUri = new Uri(server, $"/v1/devices/{Uri.EscapeDataString(deviceId)}/relay");
+        var builder = new UriBuilder(relayUri)
+        {
+            Scheme = "wss",
+            Port = relayUri.IsDefaultPort ? -1 : relayUri.Port
+        };
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
+        await socket.ConnectAsync(builder.Uri, cancellationToken);
+
+        var buffer = new byte[4096];
+        while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+        {
+            var result = await socket.ReceiveAsync(buffer, cancellationToken);
+            if (result.MessageType == WebSocketMessageType.Close)
+                break;
+
+            await socket.CloseAsync(
+                WebSocketCloseStatus.PolicyViolation,
+                "Control protocol is not enabled yet",
+                CancellationToken.None);
+            break;
+        }
+    }
+}
