@@ -17,7 +17,7 @@ This directory contains the isolated backend for Veyon-Mobile. It does not modif
 - Workers: HTTPS API entry point.
 - D1: account, session, pairing-code, and device metadata.
 - Durable Objects: per-PC coordination point for authenticated live connections.
-- Windows agent: separate .NET 8 Windows service, outbound-only. No public inbound Windows port and no public Veyon port 11100.
+- Windows agent: separate .NET 10 Windows service, outbound-only. No public inbound Windows port and no public Veyon port 11100.
 - Mobile clients: Android and iOS, authenticated separately from local Windows accounts.
 
 The relay protocol must forward end-to-end encrypted control payloads. Cloudflare should not receive Windows passwords, desktop screenshots in plaintext, or raw keyboard/mouse events that are not protected by the client protocol.
