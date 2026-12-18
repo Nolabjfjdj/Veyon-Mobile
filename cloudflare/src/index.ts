@@ -530,10 +530,17 @@ async function registerAccountIdentityKey(request: Request, env: Env, userId: nu
   const body = await readJson(request);
   const publicKey = await validateIdentityPublicKey(body?.publicKey);
   if (!publicKey) return response({ error: "invalid_public_key" }, 400);
-  const result = await env.DB.prepare(
+  const existing = await env.DB.prepare(
+    "SELECT identity_public_key FROM users WHERE id = ?"
+  ).bind(userId).first<{ identity_public_key: string | null }>();
+  if (!existing) return response({ error: "account_not_found" }, 404);
+  if (existing.identity_public_key) {
+    if (existing.identity_public_key !== publicKey) return response({ error: "identity_key_already_registered" }, 409);
+    return response({ registered: true, alreadyRegistered: true });
+  }
+  await env.DB.prepare(
     "UPDATE users SET identity_public_key = ? WHERE id = ? AND identity_public_key IS NULL"
   ).bind(publicKey, userId).run();
-  if ((result.meta.changes ?? 0) !== 1) return response({ error: "identity_key_already_registered" }, 409);
   return response({ registered: true }, 201);
 }
 
@@ -543,10 +550,17 @@ async function registerDeviceIdentityKey(request: Request, env: Env): Promise<Re
   const body = await readJson(request);
   const publicKey = await validateIdentityPublicKey(body?.publicKey);
   if (!publicKey) return response({ error: "invalid_public_key" }, 400);
-  const result = await env.DB.prepare(
+  const existing = await env.DB.prepare(
+    "SELECT identity_public_key FROM devices WHERE id = ?"
+  ).bind(device.id).first<{ identity_public_key: string | null }>();
+  if (!existing) return response({ error: "device_not_found" }, 404);
+  if (existing.identity_public_key) {
+    if (existing.identity_public_key !== publicKey) return response({ error: "identity_key_already_registered" }, 409);
+    return response({ registered: true, alreadyRegistered: true });
+  }
+  await env.DB.prepare(
     "UPDATE devices SET identity_public_key = ? WHERE id = ? AND identity_public_key IS NULL"
   ).bind(publicKey, device.id).run();
-  if ((result.meta.changes ?? 0) !== 1) return response({ error: "identity_key_already_registered" }, 409);
   return response({ registered: true }, 201);
 }
 
