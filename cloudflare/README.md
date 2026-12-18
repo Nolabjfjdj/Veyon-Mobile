@@ -101,7 +101,7 @@ The GitHub Actions workflow `.github/workflows/cloudflare-check.yml` runs on cha
 - The relay forwards binary frames only, up to 256 KiB each, and allows one agent plus up to four mobile connections per PC.
 - The relay transports opaque bytes and does not itself encrypt them. The Windows agent and Android client now contain the version-1 handshake and encrypted-frame implementations, but cross-platform interoperability and a live relay session have not yet been verified. Do not send sensitive screen or input data.
 - The Windows agent implements enrollment, DPAPI-protected token storage, Windows service hosting, heartbeats, outbound WebSocket relay connectivity, signed handshakes, and encrypted key confirmation. Application-level commands are still rejected.
-- The Android project compiles and its encrypted-frame unit tests pass in GitHub Actions. Account login UI, Cloudflare API integration, device pairing/list UI, and live WebSocket client integration are not implemented yet. iOS is not implemented.
+- The Android project has a native account screen and Cloudflare API client for registration, challenge login, account identity-key registration, device listing, pairing-code creation, device revocation, and logout. Session tokens are encrypted with an Android Keystore AES-GCM key. The encrypted-frame unit tests passed in CI before these API/UI additions; CI for the latest API/UI changes is still running. The live WebSocket client and remote-control interface are not implemented yet. iOS is not implemented.
 - The API has not yet been built or tested against Cloudflare's runtime.
 - The backend and clients are not production-ready and must not be used to connect a real Windows PC yet.
 
