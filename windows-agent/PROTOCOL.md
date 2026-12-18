@@ -1,6 +1,6 @@
 # Veyon-Mobile encrypted relay protocol
 
-Status: cryptographic frame layer implemented in the Windows agent; authenticated handshake and mobile implementations are not implemented. Remote control must remain disabled until every phase below is implemented and independently tested.
+Status: authenticated handshake primitives and session-bound encrypted frame codec are implemented and covered by Windows self-tests. WebSocket handshake integration and mobile implementations are not implemented. Remote control must remain disabled until every phase below is implemented and independently tested.
 
 ## Security goals and boundaries
 
@@ -106,13 +106,14 @@ The relay accepts binary frames up to 262,144 bytes. Version 1 encrypted frames 
 |---|---:|---|
 | Version | 1 | 0x01 |
 | Type | 1 | Non-zero message type |
+| Session ID | 16 | Exact session ID established by the handshake |
 | Sequence | 8 | Unsigned 64-bit big-endian counter |
 | Ciphertext | variable | AES-256-GCM ciphertext |
 | Tag | 16 | AES-GCM authentication tag |
 
-The nonce is the 4-byte directional nonce prefix followed by the 8-byte sequence counter in big-endian order. The additional authenticated data (AAD) is the 16-byte session ID followed by the first 10 frame bytes. The sequence counter starts at zero independently in each direction and must increase by exactly one. A receiver rejects an unexpected counter, duplicate, replay, invalid version, zero message type, oversized frame, or invalid GCM tag. A new session and fresh keys are mandatory before a counter could wrap.
+The nonce is the 4-byte directional nonce prefix followed by the 8-byte sequence counter in big-endian order. The session ID is carried in cleartext in every frame so a multiplexed agent can select the correct per-mobile session codec. Receivers must compare it in constant time against the session's ID. The additional authenticated data (AAD) is the 16-byte session ID followed by the complete 26-byte frame header. The sequence counter starts at zero independently in each direction and must increase by exactly one. A receiver rejects an unexpected counter, duplicate, replay, invalid version, zero message type, oversized frame, or invalid GCM tag. A new session and fresh keys are mandatory before a counter could wrap.
 
-Maximum plaintext payload is 262,118 bytes, accounting for the 10-byte header and 16-byte tag under the relay's 256 KiB frame limit. Larger screen or file data must be split into independently authenticated application chunks with explicit size and ordering limits.
+Maximum plaintext payload is 262,102 bytes, accounting for the 26-byte header and 16-byte tag under the relay's 256 KiB frame limit. Larger screen or file data must be split into independently authenticated application chunks with explicit size and ordering limits.
 
 ## Multi-mobile behavior
 
@@ -134,6 +135,6 @@ Handshake frames are signed but not yet encrypted. All application data types fr
 
 ## Implemented code
 
-SecureFrameCodec.cs implements the version-1 encrypted frame format, AES-256-GCM authentication, per-direction sequence counters, session-bound AAD, replay rejection, and key-buffer cleanup.
+SecureFrameCodec.cs implements the version-1 encrypted frame format, AES-256-GCM authentication, explicit session IDs for multiplexing, per-direction sequence counters, session-bound AAD, replay rejection, and key-buffer cleanup. RelayHandshake.cs implements the canonical signed handshake primitives and mutual encrypted key confirmation. The Windows self-test exercises both handshake roles in-process; the WebSocket transport is not yet wired to these primitives.
 
 ProtocolSelfTest.cs checks P-256 ECDH agreement, HKDF output agreement, bidirectional AES-GCM frames, tamper detection, and replay rejection. This self-test does not replace a cross-platform mobile test or a complete authenticated handshake.
