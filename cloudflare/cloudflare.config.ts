@@ -10,6 +10,7 @@ export default defineConfig({
       enabled: true
     },
     env: {
+      AUTH_PEPPER: bindings.secret(),
       DB: bindings.d1({
         name: "veyon-mobile-db"
       }),
