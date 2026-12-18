@@ -99,18 +99,20 @@ The GitHub Actions workflow `.github/workflows/cloudflare-check.yml` runs on cha
 
 - Password recovery, account deletion, and email verification are not implemented.
 - The relay forwards binary frames only, up to 256 KiB each, and allows one agent plus up to four mobile connections per PC.
-- The relay transports opaque bytes but does not itself encrypt them. End-to-end encryption must be implemented and verified in the Windows agent and mobile clients before sending sensitive screen or input data.
-- The Windows agent currently implements enrollment, DPAPI-protected token storage, Windows service hosting, heartbeats, and an outbound relay connection. It deliberately rejects relay data because the end-to-end encrypted control protocol is not implemented.
+- The relay transports opaque bytes and does not itself encrypt them. The Windows agent and Android client now contain the version-1 handshake and encrypted-frame implementations, but cross-platform interoperability and a live relay session have not yet been verified. Do not send sensitive screen or input data.
+- The Windows agent implements enrollment, DPAPI-protected token storage, Windows service hosting, heartbeats, outbound WebSocket relay connectivity, signed handshakes, and encrypted key confirmation. Application-level commands are still rejected.
+- The Android project compiles and its encrypted-frame unit tests pass in GitHub Actions. Account login UI, Cloudflare API integration, device pairing/list UI, and live WebSocket client integration are not implemented yet. iOS is not implemented.
 - The API has not yet been built or tested against Cloudflare's runtime.
-- The backend and agent are not production-ready and must not be used to connect a real Windows PC yet.
+- The backend and clients are not production-ready and must not be used to connect a real Windows PC yet.
 
 ## Next implementation steps
 
 1. Add automated tests for registration, challenge login, expiry, pairing, token handling, and rate limits.
-2. Implement and verify client-side end-to-end encryption for relay frames.
-3. Complete and test the Windows agent's relay protocol and implement the Android and iOS clients.
-4. Add automated integration tests for relay authorization, ownership isolation, connection limits, revocation, and frame limits.
-5. Test the complete flow before enabling remote control.
+2. Create cross-platform test vectors and verify that Android and Windows derive identical handshake keys and encrypted frames.
+3. Implement Android account authentication, identity-key registration, device pairing/listing, and the authenticated WebSocket client.
+4. Implement the iOS client with the same version-1 wire format and platform-secure key storage.
+5. Define and implement the encrypted application protocol for screen streaming and remote-control commands.
+6. Add automated integration tests for relay authorization, ownership isolation, connection limits, revocation, and frame limits before enabling remote control.
 
 ## Local development
 
