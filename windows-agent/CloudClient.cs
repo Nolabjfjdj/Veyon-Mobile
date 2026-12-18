@@ -9,6 +9,7 @@ using System.Text.Json;
 namespace VeyonMobileAgent;
 
 internal sealed record EnrollmentResult(string DeviceId, string Name, string Token);
+internal sealed record AccountIdentityResult(long AccountId, string PublicKey);
 
 internal static class CloudClient
 {
@@ -40,7 +41,7 @@ internal static class CloudClient
             root.GetProperty("token").GetString() ?? throw new InvalidDataException("Jeton absent."));
     }
 
-    public static async Task<string?> GetAccountIdentityKeyAsync(
+    public static async Task<AccountIdentityResult?> GetAccountIdentityKeyAsync(
         Uri server,
         string token,
         CancellationToken cancellationToken)
@@ -58,8 +59,12 @@ internal static class CloudClient
         var root = document.RootElement;
         if (root.GetProperty("algorithm").GetString() != "ECDSA-P256-SHA256")
             throw new CryptographicException("Algorithme de clé du compte non pris en charge.");
-        return root.GetProperty("publicKey").GetString()
+        var accountId = root.GetProperty("accountId").GetInt64();
+        var publicKey = root.GetProperty("publicKey").GetString()
             ?? throw new InvalidDataException("Clé publique du compte absente.");
+        if (accountId < 1)
+            throw new InvalidDataException("Identifiant du compte propriétaire invalide.");
+        return new AccountIdentityResult(accountId, publicKey);
     }
 
     public static async Task RegisterDeviceIdentityKeyAsync(
