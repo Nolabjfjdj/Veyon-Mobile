@@ -2,7 +2,8 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_salt TEXT NOT NULL,
-  password_hash TEXT NOT NULL,
+  verifier_ciphertext TEXT NOT NULL,
+  verifier_iv TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 
@@ -16,6 +17,18 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS sessions_token_expiry
   ON sessions(token_hash, expires_at);
+
+CREATE TABLE IF NOT EXISTS login_challenges (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  challenge TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS login_challenges_expiry
+  ON login_challenges(expires_at, used_at);
 
 CREATE TABLE IF NOT EXISTS pairing_codes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
