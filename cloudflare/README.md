@@ -8,6 +8,9 @@ This directory contains the isolated backend for Veyon-Mobile. It does not modif
 - No paid plan, paid add-on, custom domain purchase, or billing upgrade is part of this setup.
 - Do not deploy until the account owner has reviewed the required resources and confirmed that the account is still on the Free plan.
 - Free quotas are finite. The application must fail safely rather than silently requiring a paid plan.
+- Current documented Workers Free limits include 100,000 requests per day and 10 ms CPU time per invocation.
+- Current documented D1 and SQLite-backed Durable Object Free allowances include 5 million rows read per day, 100,000 rows written per day, and 5 GB of total stored data.
+- Exceeding free daily D1 limits causes queries to fail until the daily reset; it does not automatically upgrade the account.
 
 ## Architecture
 
