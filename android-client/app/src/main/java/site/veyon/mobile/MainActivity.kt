@@ -69,8 +69,8 @@ class MainActivity : Activity() {
             val username = usernameInput.text.toString()
             val password = passwordInput.text.toString().toCharArray()
             passwordInput.text.clear()
-            perform("Création du compte...") {
-                api().registerAccount(username, password)
+            perform("Création du compte...") { client ->
+                client.registerAccount(username, password)
                 "Compte créé. Connecte-toi maintenant."
             }
         }, spaced())
@@ -79,37 +79,37 @@ class MainActivity : Activity() {
             val username = usernameInput.text.toString()
             val password = passwordInput.text.toString().toCharArray()
             passwordInput.text.clear()
-            perform("Connexion...") {
+            perform("Connexion...") { client ->
                 val api = api()
                 val loggedIn = api.login(username, password)
                 sessionStore.save(loggedIn)
                 session = loggedIn
-                val devices = api.listDevices(loggedIn)
+                val devices = client.listDevices(loggedIn)
                 runOnUiThread { renderDevices(devices) }
                 "Connecté en tant que ${loggedIn.username}."
             }
         }, spaced())
 
         content.addView(actionButton("Actualiser les PC") {
-            perform("Chargement des PC...") {
+            perform("Chargement des PC...") { client ->
                 val active = requireSession()
-                val devices = api().listDevices(active)
+                val devices = client.listDevices(active)
                 runOnUiThread { renderDevices(devices) }
                 "Liste des PC actualisée."
             }
         }, spaced())
 
         content.addView(actionButton("Créer un code d'association") {
-            perform("Création du code...") {
-                val code = api().createPairingCode(requireSession())
+            perform("Création du code...") { client ->
+                val code = client.createPairingCode(requireSession())
                 "Code : ${code.code}\nValable ${code.expiresInSeconds / 60} min."
             }
         }, spaced())
 
         content.addView(actionButton("Se déconnecter") {
-            perform("Déconnexion...") {
+            perform("Déconnexion...") { client ->
                 val active = requireSession()
-                api().logout(active)
+                client.logout(active)
                 sessionStore.clear()
                 session = null
                 runOnUiThread { devicesText.text = "Aucun PC chargé." }
