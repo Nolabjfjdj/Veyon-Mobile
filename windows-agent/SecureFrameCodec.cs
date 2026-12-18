@@ -55,16 +55,20 @@ internal sealed class SecureFrameCodec : IDisposable
 
         var nonce = BuildNonce(_sendNoncePrefix, _sendSequence);
         var associatedData = BuildAssociatedData(frame.AsSpan(0, HeaderBytes));
-        var ciphertext = frame.AsSpan(HeaderBytes, plaintext.Length);
-        var tag = frame.AsSpan(HeaderBytes + plaintext.Length, TagBytes);
-
-        using (var aes = new AesGcm(_sendKey, TagBytes))
+        try
+        {
+            var ciphertext = frame.AsSpan(HeaderBytes, plaintext.Length);
+            var tag = frame.AsSpan(HeaderBytes + plaintext.Length, TagBytes);
+            using var aes = new AesGcm(_sendKey, TagBytes);
             aes.Encrypt(nonce, plaintext, ciphertext, tag, associatedData);
-
-        _sendSequence++;
-        CryptographicOperations.ZeroMemory(nonce);
-        CryptographicOperations.ZeroMemory(associatedData);
-        return frame;
+            _sendSequence++;
+            return frame;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(nonce);
+            CryptographicOperations.ZeroMemory(associatedData);
+        }
     }
 
     public DecryptedFrame Decrypt(ReadOnlySpan<byte> frame)
