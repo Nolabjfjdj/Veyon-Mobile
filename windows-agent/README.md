@@ -15,7 +15,7 @@ This is a separate Windows service. It does not replace, patch, or reconfigure V
 
 ## Build
 
-Build on Windows with .NET 8 SDK:
+Build on Windows with .NET 10 SDK:
 
 ```powershell
 dotnet publish .\windows-agent\VeyonMobileAgent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
