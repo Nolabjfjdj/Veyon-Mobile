@@ -20,6 +20,8 @@ class MainActivity : Activity() {
     private lateinit var passwordInput: EditText
     private lateinit var statusText: TextView
     private lateinit var devicesText: TextView
+    private lateinit var deviceIdInput: EditText
+    @Volatile private var relayClient: RelayClient? = null
     private var session: CloudSession? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,8 +107,63 @@ class MainActivity : Activity() {
             }
         }, spaced())
 
+        deviceIdInput = EditText(this).apply {
+            hint = "ID du PC à connecter"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        }
+        content.addView(deviceIdInput, spaced())
+
+        content.addView(actionButton("Établir une connexion sécurisée") {
+            val deviceId = deviceIdInput.text.toString().trim()
+            val workerAddress = serverInput.text.toString().trim()
+            if (deviceId.isBlank()) {
+                statusText.text = "Entre l'ID du PC à connecter."
+            } else {
+                perform("Préparation de la connexion sécurisée...") { client ->
+                    val active = requireSession()
+                    val agentKey = Base64Url.decode(client.getDeviceIdentityKey(active, deviceId))
+                    val next = RelayClient(
+                        URL(workerAddress),
+                        active.token,
+                        active.accountId,
+                        deviceId,
+                        agentKey,
+                        object : RelayListener {
+                            override fun onStatus(message: String) {
+                                runOnUiThread { statusText.text = message }
+                            }
+
+                            override fun onAuthenticated() {
+                                runOnUiThread {
+                                    statusText.text = "Connexion chiffrée établie. Le contrôle distant n'est pas encore implémenté."
+                                }
+                            }
+
+                            override fun onFailure(message: String) {
+                                runOnUiThread { statusText.text = "Relais : $message" }
+                            }
+                        }
+                    )
+                    relayClient?.close()
+                    relayClient = next
+                    next.connect()
+                    agentKey.fill(0)
+                    "Connexion au relais en cours..."
+                }
+            }
+        }, spaced())
+
+        content.addView(actionButton("Fermer la connexion sécurisée") {
+            relayClient?.close()
+            relayClient = null
+            statusText.text = "Connexion sécurisée fermée."
+        }, spaced())
+
         content.addView(actionButton("Se déconnecter") {
             perform("Déconnexion...") { client ->
+                relayClient?.close()
+                relayClient = null
                 val active = requireSession()
                 client.logout(active)
                 sessionStore.clear()
@@ -145,6 +202,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        relayClient?.close()
+        relayClient = null
         executor.shutdownNow()
         super.onDestroy()
     }
