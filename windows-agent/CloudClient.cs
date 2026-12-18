@@ -139,8 +139,7 @@ internal static class CloudClient
                         if (data.Length < 62)
                             throw new InvalidDataException("Hello mobile incomplet.");
 
-                        var sessionId = data.AsSpan(46, 16);
-                        var sessionKey = Convert.ToHexString(sessionId);
+                        var sessionKey = Convert.ToHexString(data[46..62]);
                         if (sessions.ContainsKey(sessionKey))
                             throw new CryptographicException("Une session utilise déjà cet identifiant.");
 
@@ -172,7 +171,7 @@ internal static class CloudClient
                         data[0] != 0x01)
                         throw new InvalidDataException("Frame de relais invalide.");
 
-                    var key = Convert.ToHexString(data.AsSpan(2, 16));
+                    var key = Convert.ToHexString(data[2..18]);
                     if (!sessions.TryGetValue(key, out var state))
                         throw new CryptographicException("Frame reçu pour une session inconnue.");
 
