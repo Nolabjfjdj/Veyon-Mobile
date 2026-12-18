@@ -1,6 +1,6 @@
 # Veyon-Mobile encrypted relay protocol
 
-Status: authenticated handshake primitives, session-bound encrypted frame codec, and Windows-agent WebSocket handshake integration are implemented and covered by Windows self-tests. Android Keystore-backed handshake and frame-codec source has been added, and the Android app compiles with its encrypted-frame unit tests passing in GitHub Actions. Cross-platform interoperability tests are still pending. iOS is not implemented. Application-level remote control remains disabled until mobile interoperability and the application protocol are implemented and independently tested.
+Status: the Windows agent and Android client both contain the version-1 signed handshake and session-bound encrypted frame codec. The Android app also contains an authenticated WebSocket relay client that sends the mobile hello, verifies the agent response, derives session keys, and completes encrypted key confirmation. Windows self-tests and Android CI cover the protocol components. A live end-to-end session between a deployed Cloudflare Worker, the Android app, and a running Windows agent has not yet been tested. iOS and application-level remote control are not implemented.
 
 ## Security goals and boundaries
 
@@ -24,7 +24,7 @@ Protocol version: 1.
 
 The mobile implementation must use the same curves, encodings, byte order, HKDF inputs, and frame format. Public EC keys are exchanged as SubjectPublicKeyInfo DER. Private identity keys must remain in Android Keystore or Apple Keychain/Secure Enclave where supported. The Windows agent identity private key must be protected at rest with Windows DPAPI and restrictive file ACLs.
 
-## Authenticated handshake (not implemented)
+## Authenticated handshake (implemented in Windows and Android clients; live test pending)
 
 1. The account registers a long-term P-256 ECDSA public identity key through an authenticated HTTPS API. The mobile private key remains on the mobile device.
 2. On enrollment, the agent creates a separate long-term P-256 ECDSA identity key. Its public key is registered against the device through the device-token-authenticated API. The private key remains on Windows, protected by DPAPI.
@@ -45,7 +45,7 @@ The mobile implementation must use the same curves, encodings, byte order, HKDF 
    - bytes 68..71: agent-to-mobile 4-byte nonce prefix.
 10. Each side creates a fresh session frame codec and erases the ephemeral private key and raw shared secret as soon as key derivation is complete.
 
-The Windows agent now accepts signed mobile hello messages on its outbound WebSocket, validates the account identity and device binding, sends the signed response, and verifies the mobile's encrypted key confirmation before returning its own confirmation. It keeps a separate codec for each session, caps concurrent sessions at four, and expires stale sessions after 30 minutes when a new handshake arrives. This Windows transport has not yet been tested against a real mobile client. Do not accept control messages until Android and iOS implement the exact wire protocol and cross-platform test vectors pass.
+The Windows agent accepts signed mobile hello messages on its outbound WebSocket, validates the account identity and device binding, sends the signed response, and verifies the mobile's encrypted key confirmation before returning its own confirmation. It keeps a separate codec for each session, caps concurrent sessions at four, and expires stale sessions after 30 minutes when a new handshake arrives. The Android RelayClient opens the authenticated WebSocket, sends its signed hello, filters broadcast messages by session ID, verifies the agent response against the pinned device identity key, derives the session keys, and completes the encrypted key confirmation. The mobile UI can initiate and close this encrypted relay connection. The live client-to-agent transport has not yet been tested against a deployed relay and running Windows agent. Do not accept control messages until live interoperability and cross-platform test vectors pass.
 
 ### Canonical handshake wire encoding
 
@@ -135,6 +135,6 @@ Handshake frames are signed but not yet encrypted. All application data types fr
 
 ## Implemented code
 
-SecureFrameCodec.cs implements the version-1 encrypted frame format, AES-256-GCM authentication, explicit session IDs for multiplexing, per-direction sequence counters, session-bound AAD, replay rejection, and key-buffer cleanup. RelayHandshake.cs implements the canonical signed handshake primitives and mutual encrypted key confirmation. CloudClient.cs wires the handshake into the Windows agent's outbound WebSocket relay and maintains per-mobile session codecs. Android RelayProtocol.kt contains Android Keystore-backed account identity and ephemeral ECDH key handling, mobile hello creation, agent-response verification, HKDF-SHA-256 derivation, key confirmation, and the matching encrypted frame codec. Android compilation and encrypted-frame unit tests pass in CI; a live Cloudflare relay and cross-platform mobile handshake have not yet been tested.
+SecureFrameCodec.cs implements the version-1 encrypted frame format, AES-256-GCM authentication, explicit session IDs for multiplexing, per-direction sequence counters, session-bound AAD, replay rejection, and key-buffer cleanup. RelayHandshake.cs implements the canonical signed handshake primitives and mutual encrypted key confirmation. CloudClient.cs wires the handshake into the Windows agent's outbound WebSocket relay and maintains per-mobile session codecs. Android RelayProtocol.kt contains Android Keystore-backed account identity and ephemeral ECDH key handling, mobile hello creation, agent-response verification, HKDF-SHA-256 derivation, key confirmation, and the matching encrypted frame codec. Android RelayClient.kt wires this protocol to an authenticated OkHttp WebSocket and verifies the agent's key confirmation before reporting the relay session as authenticated. A live Cloudflare relay and cross-platform mobile handshake have not yet been tested.
 
 ProtocolSelfTest.cs checks P-256 ECDH agreement, HKDF output agreement, bidirectional AES-GCM frames, tamper detection, and replay rejection. This self-test does not replace a cross-platform mobile test or a complete authenticated handshake.
