@@ -299,6 +299,10 @@ async function createLoginChallenge(request: Request, env: Env): Promise<Respons
   const now = Date.now();
 
   await env.DB.prepare(
+    "DELETE FROM login_challenges WHERE expires_at < ? OR used_at IS NOT NULL"
+  ).bind(now).run();
+
+  await env.DB.prepare(
     "INSERT INTO login_challenges (id, user_id, challenge, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"
   ).bind(id, user?.id ?? null, challenge, now, now + LOGIN_CHALLENGE_LIFETIME).run();
 
@@ -369,6 +373,10 @@ async function createSession(request: Request, env: Env): Promise<Response> {
   await env.DB.prepare(
     "INSERT INTO sessions (user_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?)"
   ).bind(user.id, await sha256(token), now, now + SESSION_LIFETIME).run();
+
+  await env.DB.prepare(
+    "DELETE FROM sessions WHERE expires_at < ?"
+  ).bind(now).run();
 
   return response({
     token,
