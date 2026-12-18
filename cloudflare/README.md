@@ -32,6 +32,9 @@ The relay protocol must forward end-to-end encrypted control payloads. Cloudflar
 - `POST /v1/agents/enroll`
 - `POST /v1/agents/heartbeat`
 - `GET /v1/devices`
+- `DELETE /v1/sessions/current`
+- `DELETE /v1/devices/{deviceId}`
+- `GET /v1/devices/{deviceId}/relay` (WebSocket upgrade, bearer token required)
 
 Account names are unique usernames (3 to 32 lowercase letters, digits, or underscores). Windows local accounts are not used for Veyon-Mobile authentication.
 
@@ -58,6 +61,8 @@ Sessions last 30 days. The Worker stores only a SHA-256 hash of each session tok
 4. The API consumes the code once, creates a device record, and returns a per-device bearer token.
 5. The agent stores that token securely and calls `POST /v1/agents/heartbeat` with it.
 6. The mobile client calls `GET /v1/devices` with its account session token.
+7. Either client opens a WebSocket to `GET /v1/devices/{deviceId}/relay` with its bearer token. The API determines the role from the credential: a device token is the agent; an account session is the mobile client.
+8. The relay forwards binary frames between authenticated connections belonging to the same device owner. Text frames are rejected. Revoking a device deletes its credentials and closes all active relay sockets.
 
 Pairing codes are stored as keyed HMACs, not as plaintext or ordinary unsalted hashes. Device tokens are high-entropy random values; only their SHA-256 hashes are stored.
 
@@ -71,17 +76,18 @@ Before deployment, create a 32-byte random secret encoded as base64url and bind 
 
 ## Current limitations
 
-- The authenticated WebSocket relay is not implemented.
-- Device revocation, session logout, password recovery, account deletion, and email verification are not implemented.
+- Password recovery, account deletion, and email verification are not implemented.
+- The relay forwards binary frames only, up to 256 KiB each, and allows one agent plus up to four mobile connections per PC.
+- The relay transports opaque bytes but does not itself encrypt them. End-to-end encryption must be implemented and verified in the Windows agent and mobile clients before sending sensitive screen or input data.
 - The API has not yet been built or tested against Cloudflare's runtime.
 - The backend is not production-ready and must not be used to connect a real Windows PC yet.
 
 ## Next implementation steps
 
 1. Add automated tests for registration, challenge login, expiry, pairing, token handling, and rate limits.
-2. Add device revocation and session logout.
-3. Implement authenticated WebSocket relay with strict device ownership checks and end-to-end encrypted frames.
-4. Implement the Windows agent and mobile client protocol.
+2. Implement and verify client-side end-to-end encryption for relay frames.
+3. Implement the Windows agent and mobile client protocol.
+4. Add automated integration tests for relay authorization, ownership isolation, connection limits, revocation, and frame limits.
 5. Test the complete flow before enabling remote control.
 
 ## Local development
