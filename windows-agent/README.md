@@ -21,7 +21,19 @@ Build on Windows with .NET 10 SDK:
 dotnet publish .\windows-agent\VeyonMobileAgent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
-GitHub Actions builds this project on Windows and publishes a downloadable workflow artifact.
+GitHub Actions builds this project on Windows, runs the cryptographic self-test, and publishes a downloadable workflow artifact.
+
+## Cryptographic protocol self-test
+
+Run the built executable with:
+
+```powershell
+.\\VeyonMobileAgent.exe protocol-self-test
+```
+
+This test exercises P-256 ECDH, HKDF-SHA-256, AES-256-GCM in both directions, tamper detection, and replay rejection. It does not test the not-yet-implemented authenticated handshake or mobile interoperability.
+
+The frame codec and protocol design are documented in [PROTOCOL.md](PROTOCOL.md). The encrypted frame codec is not connected to the relay yet.
 
 ## Pairing and installation
 
@@ -46,6 +58,6 @@ Enrollment must be performed from an elevated terminal so the configuration can 
 
 The token is protected by DPAPI machine scope and the configuration file is ACL-restricted to SYSTEM and Administrators. A local administrator can still access machine-protected data; this is a Windows machine credential, not protection against a compromised administrator.
 
-The relay currently has no end-to-end encryption protocol. Therefore this agent deliberately does not process remote-control commands or send screen, keyboard, mouse, or Windows account data. If a binary relay message arrives, it closes the connection with a policy-violation status. This build is only the enrollment, service, heartbeat, and outbound-connection foundation.
+The repository now contains an AES-256-GCM encrypted-frame codec and a local cryptographic self-test. The authenticated identity handshake, public-key registration and lookup APIs, mobile implementation, and relay integration are not implemented. Therefore this agent deliberately does not process remote-control commands or send screen, keyboard, mouse, or Windows account data. If a binary relay message arrives, it closes the connection with a policy-violation status. The cryptographic frame codec is not active in the relay connection.
 
 Do not install this on the test PC yet. The Cloudflare Worker is not deployed, and the complete protocol and integration tests are not finished.
