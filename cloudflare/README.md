@@ -74,6 +74,10 @@ Before deployment, create a 32-byte random secret encoded as base64url and bind 
 
 `schema.sql` defines the D1 tables. Apply it to a local D1 database for testing before creating or modifying any remote database.
 
+## Automated checks
+
+The GitHub Actions workflow `.github/workflows/cloudflare-check.yml` runs on changes to this backend. It checks TypeScript syntax with esbuild and executes the D1 schema against an in-memory SQLite database. These checks do not replace a Cloudflare runtime test or a full end-to-end security test.
+
 ## Current limitations
 
 - Password recovery, account deletion, and email verification are not implemented.
