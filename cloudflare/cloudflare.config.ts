@@ -10,6 +10,9 @@ export default defineConfig({
       enabled: true
     },
     env: {
+      DB: bindings.d1({
+        name: "veyon-mobile-db"
+      }),
       DEVICE_RELAY: bindings.durableObject({
         worker: "veyon-mobile-cloud",
         exportName: "DeviceRelay"
