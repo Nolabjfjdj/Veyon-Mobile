@@ -615,7 +615,7 @@ export default {
       return heartbeat(request, env);
     }
 
-    const relayMatch = /^\\/v1\\/devices\\/([0-9a-f-]{36})\\/relay$/i.exec(url.pathname);
+    const relayMatch = /^\/v1\/devices\/([0-9a-f-]{36})\/relay$/i.exec(url.pathname);
     if (relayMatch) {
       return connectRelay(request, env, relayMatch[1]);
     }
@@ -647,7 +647,7 @@ export default {
       return response({ loggedOut: true });
     }
 
-    const deviceMatch = /^\\/v1\\/devices\\/([0-9a-f-]{36})$/i.exec(url.pathname);
+    const deviceMatch = /^\/v1\/devices\/([0-9a-f-]{36})$/i.exec(url.pathname);
     if (request.method === "DELETE" && deviceMatch) {
       return revokeDevice(env, userId, deviceMatch[1]);
     }
@@ -735,8 +735,13 @@ export class DeviceRelay extends DurableObject<Env> {
       return;
     }
 
-    if (typeof message !== "object" || message.byteLength > MAX_RELAY_FRAME_BYTES) {
-      ws.close(typeof message === "string" ? 1003 : 1009, "Invalid or oversized relay frame");
+    if (typeof message === "string") {
+      ws.close(1003, "Binary relay frames only");
+      return;
+    }
+
+    if (message.byteLength > MAX_RELAY_FRAME_BYTES) {
+      ws.close(1009, "Relay frame too large");
       return;
     }
 
