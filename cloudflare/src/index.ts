@@ -361,9 +361,21 @@ async function createSession(request: Request, env: Env): Promise<Response> {
 }
 
 async function createPairing(env: Env, userId: number): Promise<Response> {
+  const now = Date.now();
+  const recent = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM pairing_codes WHERE user_id = ? AND created_at > ?"
+  ).bind(userId, now - 60 * 60 * 1000).first<{ count: number }>();
+
+  if ((recent?.count ?? 0) >= 20) {
+    return response({ error: "rate_limited" }, 429);
+  }
+
+  await env.DB.prepare(
+    "DELETE FROM pairing_codes WHERE expires_at < ? OR used_at IS NOT NULL"
+  ).bind(now).run();
+
   const random = new DataView(randomBytes(4).buffer).getUint32(0);
   const code = String(random % 100000000).padStart(8, "0");
-  const now = Date.now();
 
   await env.DB.prepare(
     "INSERT INTO pairing_codes (code_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)"
