@@ -67,7 +67,14 @@ internal static class AgentConfigStore
 
     private static void RestrictAcl(string path, bool directory)
     {
-        var arguments = new List<string> { path, "/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F" };
+        var arguments = new List<string>
+        {
+            path,
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F"
+        };
         if (directory)
         {
             arguments.Add("/T");
