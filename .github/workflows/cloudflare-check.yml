@@ -1,0 +1,61 @@
+name: Cloud Backend Checks
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/cloudflare-check.yml"
+  pull_request:
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/cloudflare-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check Worker TypeScript syntax
+        run: npx --yes esbuild cloudflare/src/index.ts --bundle --platform=browser --external:cloudflare:workers --outfile=/tmp/veyon-mobile-worker.js
+
+      - name: Validate D1 SQL schema
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          schema = Path("cloudflare/schema.sql").read_text(encoding="utf-8")
+          connection = sqlite3.connect(":memory:")
+          connection.executescript(schema)
+          expected = {
+              "users",
+              "sessions",
+              "login_challenges",
+              "pairing_codes",
+              "devices",
+              "auth_attempts",
+          }
+          actual = {
+              row[0]
+              for row in connection.execute(
+                  "SELECT name FROM sqlite_master WHERE type = 'table'"
+              )
+          }
+          missing = expected - actual
+          if missing:
+              raise SystemExit(f"Missing schema tables: {sorted(missing)}")
+          print(f"Validated {len(expected)} database tables.")
+          PY
