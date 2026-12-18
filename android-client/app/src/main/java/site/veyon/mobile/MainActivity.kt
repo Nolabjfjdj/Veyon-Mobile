@@ -69,7 +69,7 @@ class MainActivity : Activity() {
             val username = usernameInput.text.toString()
             val password = passwordInput.text.toString().toCharArray()
             passwordInput.text.clear()
-            perform("Création du compte...") { client ->
+            perform("Création du compte...", { password.fill('\u0000') }) { client ->
                 client.registerAccount(username, password)
                 "Compte créé. Connecte-toi maintenant."
             }
@@ -79,7 +79,7 @@ class MainActivity : Activity() {
             val username = usernameInput.text.toString()
             val password = passwordInput.text.toString().toCharArray()
             passwordInput.text.clear()
-            perform("Connexion...") { client ->
+            perform("Connexion...", { password.fill('\u0000') }) { client ->
                 val loggedIn = client.login(username, password)
                 sessionStore.save(loggedIn)
                 session = loggedIn
@@ -159,10 +159,15 @@ class MainActivity : Activity() {
     private fun requireSession(): CloudSession =
         session ?: throw IllegalStateException("Connecte-toi d'abord.")
 
-    private fun perform(startMessage: String, action: (CloudApiClient) -> String) {
+    private fun perform(
+        startMessage: String,
+        onSetupFailure: (() -> Unit)? = null,
+        action: (CloudApiClient) -> String
+    ) {
         val client = try {
             api()
         } catch (error: Exception) {
+            onSetupFailure?.invoke()
             statusText.text = "Erreur : ${error.message ?: error.javaClass.simpleName}"
             return
         }
