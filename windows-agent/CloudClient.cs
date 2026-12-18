@@ -98,32 +98,147 @@ internal static class CloudClient
 
     public static async Task ConnectRelayAsync(
         Uri server,
-        string deviceId,
+        AgentConfig config,
         string token,
         CancellationToken cancellationToken)
     {
-        var relayUri = new Uri(server, $"/v1/devices/{Uri.EscapeDataString(deviceId)}/relay");
+        if (config.OwnerAccountId < 1 || string.IsNullOrWhiteSpace(config.AccountIdentityPublicKey))
+            throw new InvalidOperationException("La clé d'identité du compte propriétaire n'est pas encore disponible.");
+
+        var relayUri = new Uri(server, $"/v1/devices/{Uri.EscapeDataString(config.DeviceId)}/relay");
         var builder = new UriBuilder(relayUri)
         {
             Scheme = "wss",
             Port = relayUri.IsDefaultPort ? -1 : relayUri.Port
         };
+
+        using var accountIdentity = AgentIdentityStore.ImportPublicKey(config.AccountIdentityPublicKey);
+        using var agentIdentity = AgentIdentityStore.OpenPrivateKey(config);
         using var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
         await socket.ConnectAsync(builder.Uri, cancellationToken);
 
-        var buffer = new byte[4096];
-        while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+        var sessions = new Dictionary<string, AgentHandshakeState>(StringComparer.Ordinal);
+        var confirmedSessions = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+            {
+                var incoming = await ReceiveRelayMessageAsync(socket, cancellationToken);
+                if (incoming is null)
+                    break;
+
+                var (messageType, data) = incoming.Value;
+                try
+                {
+                    if (messageType != WebSocketMessageType.Binary)
+                        throw new InvalidDataException("Le relais n'accepte que des messages binaires.");
+
+                    if (data.Length >= 2 && data[0] == 0x01 && data[1] == 0x01)
+                    {
+                        if (data.Length < 62)
+                            throw new InvalidDataException("Hello mobile incomplet.");
+
+                        var sessionId = data.AsSpan(46, 16);
+                        var sessionKey = Convert.ToHexString(sessionId);
+                        if (sessions.ContainsKey(sessionKey))
+                            throw new CryptographicException("Une session utilise déjà cet identifiant.");
+
+                        var handshake = RelayHandshake.AcceptMobileHello(
+                            data,
+                            config.OwnerAccountId,
+                            config.DeviceId,
+                            accountIdentity,
+                            agentIdentity);
+                        sessions.Add(sessionKey, handshake);
+                        try
+                        {
+                            await socket.SendAsync(
+                                handshake.Response.AsMemory(),
+                                WebSocketMessageType.Binary,
+                                true,
+                                cancellationToken);
+                        }
+                        catch
+                        {
+                            sessions.Remove(sessionKey);
+                            handshake.Dispose();
+                            throw;
+                        }
+                        continue;
+                    }
+
+                    if (data.Length < SecureFrameCodec.HeaderBytes + SecureFrameCodec.TagBytes ||
+                        data[0] != 0x01)
+                        throw new InvalidDataException("Frame de relais invalide.");
+
+                    var key = Convert.ToHexString(data.AsSpan(2, 16));
+                    if (!sessions.TryGetValue(key, out var state))
+                        throw new CryptographicException("Frame reçu pour une session inconnue.");
+
+                    if (confirmedSessions.Contains(key))
+                        throw new InvalidDataException("Aucun message applicatif n'est encore activé.");
+
+                    RelayHandshake.VerifyKeyConfirmation(
+                        state.Codec, data, 0x01, state.TranscriptHash);
+
+                    var confirmation = RelayHandshake.CreateKeyConfirmation(
+                        state.Codec, 0x02, state.TranscriptHash);
+                    try
+                    {
+                        await socket.SendAsync(
+                            confirmation.AsMemory(),
+                            WebSocketMessageType.Binary,
+                            true,
+                            cancellationToken);
+                        confirmedSessions.Add(key);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(confirmation);
+                    }
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(data);
+                }
+            }
+        }
+        finally
+        {
+            foreach (var session in sessions.Values)
+                session.Dispose();
+            sessions.Clear();
+            confirmedSessions.Clear();
+        }
+    }
+
+    private static async Task<(WebSocketMessageType Type, byte[] Data)?> ReceiveRelayMessageAsync(
+        ClientWebSocket socket,
+        CancellationToken cancellationToken)
+    {
+        using var message = new MemoryStream();
+        var buffer = new byte[8192];
+        WebSocketMessageType? messageType = null;
+
+        while (true)
         {
             var result = await socket.ReceiveAsync(buffer.AsMemory(), cancellationToken);
             if (result.MessageType == WebSocketMessageType.Close)
-                break;
+                return null;
 
-            await socket.CloseAsync(
-                WebSocketCloseStatus.PolicyViolation,
-                "Control protocol is not enabled yet",
-                CancellationToken.None);
-            break;
+            if (messageType is not null && messageType != result.MessageType)
+                throw new InvalidDataException("Type de message WebSocket incohérent.");
+
+            messageType = result.MessageType;
+            if (message.Length + result.Count > SecureFrameCodec.MaximumRelayFrameBytes)
+                throw new InvalidDataException("Message du relais trop volumineux.");
+
+            message.Write(buffer, 0, result.Count);
+            if (result.EndOfMessage)
+                break;
         }
+
+        return (messageType ?? WebSocketMessageType.Binary, message.ToArray());
     }
 }
