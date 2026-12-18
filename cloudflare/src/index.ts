@@ -58,17 +58,39 @@ function response(data: unknown, status = 200): Response {
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown> | null> {
+  const contentType = request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
   const declaredLength = Number(request.headers.get("Content-Length") || 0);
-  if (declaredLength > 8192) {
+
+  if (contentType !== "application/json" || declaredLength > 8192 || !request.body) {
     return null;
   }
 
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
   try {
-    const raw = await request.text();
-    if (raw.length > 8192) {
-      return null;
+    while (true) {
+      const part = await reader.read();
+      if (part.done) {
+        break;
+      }
+      total += part.value.byteLength;
+      if (total > 8192) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(part.value);
     }
-    const value: unknown = JSON.parse(raw);
+
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       return null;
     }
@@ -478,9 +500,10 @@ async function heartbeat(request: Request, env: Env): Promise<Response> {
     return response({ error: "unauthorized" }, 401);
   }
 
+  const now = Date.now();
   await env.DB.prepare(
-    "UPDATE devices SET last_seen_at = ? WHERE id = ?"
-  ).bind(Date.now(), device.id).run();
+    "UPDATE devices SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)"
+  ).bind(now, device.id, now - 15 * 60 * 1000).run();
 
   return response({ ok: true });
 }
