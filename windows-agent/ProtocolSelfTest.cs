@@ -52,6 +52,19 @@ internal static class ProtocolSelfTest
                     var requestFrame = client.Encrypt(1, requestPayload);
                     AssertFrame(agent.Decrypt(requestFrame), 1, 0, requestPayload);
 
+                    var otherSessionId = RandomNumberGenerator.GetBytes(16);
+                    try
+                    {
+                        using var otherSession = new SecureFrameCodec(otherSessionId,
+                            clientMaterial.AsSpan(0, 32), clientMaterial.AsSpan(32, 4),
+                            clientMaterial.AsSpan(36, 32), clientMaterial.AsSpan(68, 4));
+                        ExpectFailure<CryptographicException>(() => otherSession.Decrypt(requestFrame));
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(otherSessionId);
+                    }
+
                     var responsePayload = Encoding.UTF8.GetBytes("protocol-self-test response");
                     var responseFrame = agent.Encrypt(2, responsePayload);
                     AssertFrame(client.Decrypt(responseFrame), 2, 0, responsePayload);
@@ -68,7 +81,7 @@ internal static class ProtocolSelfTest
                     Console.WriteLine("PASS: P-256 ECDH public-key exchange");
                     Console.WriteLine("PASS: HKDF-SHA-256 directional key material");
                     Console.WriteLine("PASS: AES-256-GCM encrypted frames in both directions");
-                    Console.WriteLine("PASS: tamper detection and replay rejection");
+                    Console.WriteLine("PASS: session isolation, tamper detection and replay rejection");
                     return 0;
                 }
                 finally
