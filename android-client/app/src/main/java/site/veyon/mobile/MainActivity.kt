@@ -2,16 +2,203 @@ package site.veyon.mobile
 
 import android.app.Activity
 import android.os.Bundle
+import android.text.InputType
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import java.net.URL
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+    private val executor = Executors.newSingleThreadExecutor()
+    private lateinit var sessionStore: CloudSessionStore
+    private lateinit var serverInput: EditText
+    private lateinit var usernameInput: EditText
+    private lateinit var passwordInput: EditText
+    private lateinit var statusText: TextView
+    private lateinit var devicesText: TextView
+    private var session: CloudSession? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val message = TextView(this).apply {
-            text = "Veyon Mobile\n\nAndroid client foundation"
-            textSize = 20f
-            setPadding(32, 48, 32, 32)
+        sessionStore = CloudSessionStore(this)
+        session = sessionStore.load()
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(24), dp(20), dp(24))
         }
-        setContentView(message)
+
+        val title = TextView(this).apply {
+            text = "Veyon Mobile"
+            textSize = 26f
+        }
+        content.addView(title, matchWrap())
+
+        val subtitle = TextView(this).apply {
+            text = "Gestion sécurisée des PC Windows"
+            textSize = 14f
+        }
+        content.addView(subtitle, spaced())
+
+        serverInput = EditText(this).apply {
+            hint = "URL HTTPS du Worker Cloudflare"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+        }
+        content.addView(serverInput, spaced())
+
+        usernameInput = EditText(this).apply {
+            hint = "Nom de compte"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_USERNAME
+            setSingleLine(true)
+        }
+        content.addView(usernameInput, spaced())
+
+        passwordInput = EditText(this).apply {
+            hint = "Mot de passe"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        content.addView(passwordInput, spaced())
+
+        content.addView(actionButton("Créer un compte") {
+            val username = usernameInput.text.toString()
+            val password = passwordInput.text.toString().toCharArray()
+            passwordInput.text.clear()
+            perform("Création du compte...") {
+                api().registerAccount(username, password)
+                "Compte créé. Connecte-toi maintenant."
+            }
+        }, spaced())
+
+        content.addView(actionButton("Se connecter") {
+            val username = usernameInput.text.toString()
+            val password = passwordInput.text.toString().toCharArray()
+            passwordInput.text.clear()
+            perform("Connexion...") {
+                val api = api()
+                val loggedIn = api.login(username, password)
+                sessionStore.save(loggedIn)
+                session = loggedIn
+                val devices = api.listDevices(loggedIn)
+                runOnUiThread { renderDevices(devices) }
+                "Connecté en tant que ${loggedIn.username}."
+            }
+        }, spaced())
+
+        content.addView(actionButton("Actualiser les PC") {
+            perform("Chargement des PC...") {
+                val active = requireSession()
+                val devices = api().listDevices(active)
+                runOnUiThread { renderDevices(devices) }
+                "Liste des PC actualisée."
+            }
+        }, spaced())
+
+        content.addView(actionButton("Créer un code d'association") {
+            perform("Création du code...") {
+                val code = api().createPairingCode(requireSession())
+                "Code : ${code.code}\nValable ${code.expiresInSeconds / 60} min."
+            }
+        }, spaced())
+
+        content.addView(actionButton("Se déconnecter") {
+            perform("Déconnexion...") {
+                val active = requireSession()
+                api().logout(active)
+                sessionStore.clear()
+                session = null
+                runOnUiThread { devicesText.text = "Aucun PC chargé." }
+                "Déconnecté."
+            }
+        }, spaced())
+
+        statusText = TextView(this).apply {
+            textSize = 14f
+            text = if (session == null) {
+                "Entre l'adresse HTTPS de ton Worker pour commencer."
+            } else {
+                "Session enregistrée pour ${session?.username}. Renseigne l'URL du Worker."
+            }
+        }
+        content.addView(statusText, spaced())
+
+        val devicesTitle = TextView(this).apply {
+            text = "Ordinateurs associés"
+            textSize = 18f
+        }
+        content.addView(devicesTitle, spaced())
+
+        devicesText = TextView(this).apply {
+            text = "Aucun PC chargé."
+            textSize = 14f
+        }
+        content.addView(devicesText, spaced())
+
+        val scroll = ScrollView(this).apply {
+            addView(content)
+        }
+        setContentView(scroll)
     }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun api(): CloudApiClient {
+        val value = serverInput.text.toString().trim()
+        require(value.isNotBlank()) { "Entre l'URL HTTPS de ton Worker Cloudflare." }
+        val normalized = if (value.endsWith("/")) value else "$value/"
+        return CloudApiClient(URL(normalized))
+    }
+
+    private fun requireSession(): CloudSession =
+        session ?: throw IllegalStateException("Connecte-toi d'abord.")
+
+    private fun perform(startMessage: String, action: () -> String) {
+        statusText.text = startMessage
+        executor.execute {
+            try {
+                val result = action()
+                runOnUiThread { statusText.text = result }
+            } catch (error: Exception) {
+                val message = error.message ?: error.javaClass.simpleName
+                runOnUiThread { statusText.text = "Erreur : $message" }
+            }
+        }
+    }
+
+    private fun renderDevices(devices: List<CloudDevice>) {
+        devicesText.text = if (devices.isEmpty()) {
+            "Aucun PC associé."
+        } else {
+            devices.joinToString("\n\n") { device ->
+                val lastSeen = device.lastSeenAt?.let { "Dernière activité : $it" } ?: "Jamais connecté"
+                "${device.name}\nID : ${device.id}\n$lastSeen"
+            }
+        }
+    }
+
+    private fun actionButton(label: String, action: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            setOnClickListener { action() }
+        }
+
+    private fun matchWrap() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    )
+
+    private fun spaced() = matchWrap().apply {
+        bottomMargin = dp(10)
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 }
