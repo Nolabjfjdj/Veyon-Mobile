@@ -56,13 +56,18 @@ internal static class AgentIdentityStore
         try
         {
             var key = ECDsa.Create();
-            key.ImportPkcs8PrivateKey(privateKey, out var bytesRead);
-            if (bytesRead != privateKey.Length)
+            try
+            {
+                key.ImportPkcs8PrivateKey(privateKey, out var bytesRead);
+                if (bytesRead != privateKey.Length)
+                    throw new CryptographicException("Format de clé privée invalide.");
+                return key;
+            }
+            catch
             {
                 key.Dispose();
-                throw new CryptographicException("Format de clé privée invalide.");
+                throw;
             }
-            return key;
         }
         finally
         {
