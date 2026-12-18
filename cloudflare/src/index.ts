@@ -337,6 +337,10 @@ async function createLoginChallenge(request: Request, env: Env): Promise<Respons
 }
 
 async function createSession(request: Request, env: Env): Promise<Response> {
+  if (!await allowAttempt(request, env, "login_proof", 20, 15 * 60 * 1000)) {
+    return response({ error: "rate_limited" }, 429);
+  }
+
   const body = await readJson(request);
   const challengeId = typeof body?.challengeId === "string" ? body.challengeId : "";
   const proofValue = typeof body?.proof === "string" ? body.proof : "";
