@@ -79,10 +79,9 @@ internal class MobileHandshake private constructor(
             require(parsed.accountId == accountId) { "Agent account ID mismatch." }
             require(parsed.deviceId == deviceId) { "Agent device ID mismatch." }
             require(parsed.sessionId.contentEqualsConstantTime(sessionId)) { "Agent session ID mismatch." }
-            require(parsed.mobileNonce.contentEqualsConstantTime(hello.copyOfRange(58, 90))) { "Agent nonce echo mismatch." }
+            require(parsed.mobileNonce.contentEqualsConstantTime(hello.copyOfRange(62, 94))) { "Agent nonce echo mismatch." }
 
-            val helloPrefixLength = mobileHelloPrefixLength(hello)
-            val mobileSpkiLengthOffset = 90
+            val mobileSpkiLengthOffset = 94
             val mobileSpkiLength = readU16(hello, mobileSpkiLengthOffset)
             val mobileSpki = hello.copyOfRange(mobileSpkiLengthOffset + 2, mobileSpkiLengthOffset + 2 + mobileSpkiLength)
             require(parsed.mobileSpki.contentEqualsConstantTime(mobileSpki)) { "Agent ephemeral key echo mismatch." }
@@ -102,8 +101,6 @@ internal class MobileHandshake private constructor(
             val transcriptHash = sha256(transcript)
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             val ephemeralPrivate = store.getKey(ephemeralAlias, null) as java.security.PrivateKey
-            val ephemeralPublic = KeyFactory.getInstance("EC")
-                .generatePublic(X509EncodedKeySpec(mobileSpki))
             val agreement = KeyAgreement.getInstance("ECDH")
             agreement.init(ephemeralPrivate)
             agreement.doPhase(
@@ -132,7 +129,6 @@ internal class MobileHandshake private constructor(
                 transcript.fill(0)
                 signed.fill(0)
                 mobileSpki.fill(0)
-                ephemeralPublic.encoded?.fill(0)
             }
         } finally {
             completed = true
@@ -217,8 +213,8 @@ internal class MobileHandshake private constructor(
         private fun parseAgentResponse(data: ByteArray): ParsedAgentResponse {
             var offset = 0
             require(data.size >= 2 + 8 + 36 + 16 + 64 + 2 + 1 + 2 + 1 + 2 + MIN_SIGNATURE_BYTES)
-            require(data[offset++].toInt() and 0xff == 0x02)
-            require(data[offset++].toInt() and 0xff == VERSION.toInt())
+            require((data[offset++].toInt() and 0xff) == 0x02)
+            require((data[offset++].toInt() and 0xff) == VERSION.toInt())
             val accountId = ByteBuffer.wrap(data, offset, 8).order(ByteOrder.BIG_ENDIAN).long
             offset += 8
             require(accountId > 0)
@@ -251,11 +247,6 @@ internal class MobileHandshake private constructor(
             )
         }
 
-        private fun mobileHelloPrefixLength(data: ByteArray): Int {
-            val length = readU16(data, 90)
-            return 92 + length
-        }
-
         private fun readU16(data: ByteArray, offset: Int): Int {
             require(offset >= 0 && offset + 2 <= data.size)
             return ((data[offset].toInt() and 0xff) shl 8) or (data[offset + 1].toInt() and 0xff)
@@ -268,7 +259,7 @@ internal class MobileHandshake private constructor(
             ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(value.toShort()).array()
 
         private fun join(vararg arrays: ByteArray): ByteArray =
-            ByteArrayOutputStream().apply { arrays.forEach(::write) }.toByteArray()
+            ByteArrayOutputStream().apply { arrays.forEach { write(it) } }.toByteArray()
 
         private fun sha256(value: ByteArray): ByteArray =
             java.security.MessageDigest.getInstance("SHA-256").digest(value)
@@ -376,7 +367,7 @@ internal class SecureFrameCodec(
     fun decrypt(frame: ByteArray): DecryptedFrame {
         check(!closed)
         require(frame.size in (HEADER_BYTES + TAG_BYTES)..MAX_RELAY_FRAME)
-        require(frame[0].toInt() and 0xff == 1 && frame[1].toInt() and 0xff != 0)
+        require((frame[0].toInt() and 0xff) == 1 && (frame[1].toInt() and 0xff) != 0)
         require(frame.copyOfRange(2, 18).contentEqualsConstantTime(session))
         val sequence = ByteBuffer.wrap(frame, 18, 8).order(ByteOrder.BIG_ENDIAN).long
         require(sequence == receiveSequence && receiveSequence != Long.MAX_VALUE) { "Unexpected or replayed frame." }
