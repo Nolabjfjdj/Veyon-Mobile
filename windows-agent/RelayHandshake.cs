@@ -72,7 +72,7 @@ internal static class RelayHandshake
         if (accountId < 1)
             throw new ArgumentOutOfRangeException(nameof(accountId));
         var canonicalDeviceId = CanonicalDeviceId(deviceId);
-        using var ephemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        var ephemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         var ephemeralSpki = ephemeral.ExportSubjectPublicKeyInfo();
         if (ephemeralSpki.Length is < 1 or > MaximumSpkiBytes)
             throw new CryptographicException("Invalid ephemeral public key length.");
@@ -112,18 +112,22 @@ internal static class RelayHandshake
         {
             ValidateSignatureLength(signature.Length);
             var hello = Join(prefix, UInt16Bytes(signature.Length), signature);
-            return new MobileHandshakeState(hello, sessionId, nonce, ECDiffieHellman.Create(ephemeral.ExportParameters(true)));
+            var state = new MobileHandshakeState(hello, sessionId, nonce, ephemeral);
+            ephemeral = null!;
+            return state;
         }
         catch
         {
             CryptographicOperations.ZeroMemory(sessionId);
             CryptographicOperations.ZeroMemory(nonce);
+            ephemeral?.Dispose();
             throw;
         }
         finally
         {
             CryptographicOperations.ZeroMemory(prefix);
             CryptographicOperations.ZeroMemory(signature);
+            CryptographicOperations.ZeroMemory(ephemeralSpki);
         }
     }
 
