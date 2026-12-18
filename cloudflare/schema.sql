@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS devices (
   name TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL,
-  last_seen_at INTEGER
+  last_seen_at INTEGER,
+  identity_public_key TEXT
 );
 
 CREATE INDEX IF NOT EXISTS devices_user
