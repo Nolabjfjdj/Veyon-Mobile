@@ -80,8 +80,7 @@ class MainActivity : Activity() {
             val password = passwordInput.text.toString().toCharArray()
             passwordInput.text.clear()
             perform("Connexion...") { client ->
-                val api = api()
-                val loggedIn = api.login(username, password)
+                val loggedIn = client.login(username, password)
                 sessionStore.save(loggedIn)
                 session = loggedIn
                 val devices = client.listDevices(loggedIn)
@@ -160,11 +159,17 @@ class MainActivity : Activity() {
     private fun requireSession(): CloudSession =
         session ?: throw IllegalStateException("Connecte-toi d'abord.")
 
-    private fun perform(startMessage: String, action: () -> String) {
+    private fun perform(startMessage: String, action: (CloudApiClient) -> String) {
+        val client = try {
+            api()
+        } catch (error: Exception) {
+            statusText.text = "Erreur : ${error.message ?: error.javaClass.simpleName}"
+            return
+        }
         statusText.text = startMessage
         executor.execute {
             try {
-                val result = action()
+                val result = action(client)
                 runOnUiThread { statusText.text = result }
             } catch (error: Exception) {
                 val message = error.message ?: error.javaClass.simpleName
