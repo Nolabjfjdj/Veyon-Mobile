@@ -40,6 +40,28 @@ internal static class CloudClient
             root.GetProperty("token").GetString() ?? throw new InvalidDataException("Jeton absent."));
     }
 
+    public static async Task<string?> GetAccountIdentityKeyAsync(
+        Uri server,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(server, "/v1/agents/account-identity-key"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await Http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new InvalidOperationException("L'association de ce PC a été révoquée.");
+        response.EnsureSuccessStatusCode();
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        var root = document.RootElement;
+        if (root.GetProperty("algorithm").GetString() != "ECDSA-P256-SHA256")
+            throw new CryptographicException("Algorithme de clé du compte non pris en charge.");
+        return root.GetProperty("publicKey").GetString()
+            ?? throw new InvalidDataException("Clé publique du compte absente.");
+    }
+
     public static async Task RegisterDeviceIdentityKeyAsync(
         Uri server,
         string token,
