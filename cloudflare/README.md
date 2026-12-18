@@ -1,6 +1,6 @@
 # Veyon-Mobile Cloud Backend
 
-This directory contains the first isolated backend scaffold for Veyon-Mobile. It does not modify the existing Veyon Master, Windows service, VNC server, or desktop build.
+This directory contains the isolated backend for Veyon-Mobile. It does not modify the existing Veyon Master, Windows service, VNC server, or desktop build.
 
 ## Hosting policy
 
@@ -12,27 +12,54 @@ This directory contains the first isolated backend scaffold for Veyon-Mobile. It
 ## Architecture
 
 - Workers: HTTPS API entry point.
-- Durable Objects: later coordination point for one PC's authenticated live connection.
-- D1: planned storage for Veyon-Mobile accounts, sessions, pairing codes, and device metadata.
+- D1: account, session, pairing-code, and device metadata.
+- Durable Objects: planned coordination point for each PC's authenticated live connection.
 - Windows agent: will make outbound connections only. No public inbound Windows port and no public Veyon port 11100.
 - Mobile clients: Android and iOS, authenticated separately from local Windows accounts.
 
 The relay protocol must forward end-to-end encrypted control payloads. Cloudflare should not receive Windows passwords, desktop screenshots in plaintext, or raw keyboard/mouse events that are not protected by the client protocol.
 
-## Current implementation status
+## Current implementation
 
-The first commit only adds the Worker entry point, typed Cloudflare configuration, and a health endpoint. The Durable Object is intentionally not exposed yet. Account registration, login, one-time pairing, device-token rotation/revocation, authenticated WebSocket relay, and rate limiting are not implemented in this scaffold.
+Implemented API routes:
 
-Do not treat this backend as production-ready or connect a real Windows PC to it yet.
+- `GET /health`
+- `POST /v1/accounts/register`
+- `POST /v1/sessions/challenge`
+- `POST /v1/sessions`
+- `POST /v1/pairings`
+- `POST /v1/agents/enroll`
+- `POST /v1/agents/heartbeat`
+- `GET /v1/devices`
+
+Account names are unique usernames (3 to 32 lowercase letters, digits, or underscores). Windows local accounts are not used for Veyon-Mobile authentication.
+
+Password derivation is intended to happen on the client so the Worker can stay within the Free plan's 10 ms CPU limit. The mobile client must generate a 16-byte random salt and derive a 32-byte verifier using PBKDF2-HMAC-SHA-256 with 600,000 iterations. It sends the salt and verifier to account registration. The Worker encrypts the verifier at rest using the `AUTH_PEPPER` secret. For login, the client derives the verifier again and returns an HMAC-SHA-256 proof over the server's one-time challenge.
+
+The Worker never receives the user's plaintext password. A session token or device token is returned only once; only its SHA-256 hash is stored.
+
+## Required secret
+
+Before deployment, create a 32-byte random secret encoded as base64url and bind it as `AUTH_PEPPER`. Never commit this secret or send it in chat. The Worker refuses to use an invalid secret.
+
+## Database
+
+`schema.sql` defines the D1 tables. Apply it to a local D1 database for testing before creating or modifying any remote database.
+
+## Current limitations
+
+- The authenticated WebSocket relay is not implemented.
+- Device revocation, session logout, password recovery, account deletion, and email verification are not implemented.
+- The API has not yet been built or tested against Cloudflare's runtime.
+- The backend is not production-ready and must not be used to connect a real Windows PC yet.
 
 ## Next implementation steps
 
-1. Add account registration and login with password hashing, session expiry, and abuse protection.
-2. Add short-lived, single-use pairing codes created by an authenticated mobile account.
-3. Enroll Windows agents using a one-time pairing code and issue revocable per-device credentials.
-4. Add account-authorized mobile and device-authorized agent WebSocket connections.
-5. Add an encrypted relay protocol, connection ownership checks, limits, and automated tests.
-6. Build and test the Windows agent and mobile clients before enabling remote control.
+1. Add automated tests for registration, challenge login, expiry, pairing, token handling, and rate limits.
+2. Add device revocation and session logout.
+3. Implement authenticated WebSocket relay with strict device ownership checks and end-to-end encrypted frames.
+4. Implement the Windows agent and mobile client protocol.
+5. Test the complete flow before enabling remote control.
 
 ## Local development
 
