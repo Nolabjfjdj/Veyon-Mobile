@@ -7,6 +7,7 @@ This is a separate Windows service. It does not replace, patch, or reconfigure V
 - Enrolls a Windows PC using a one-time eight-digit pairing code.
 - Stores the device token and a persistent P-256 identity private key protected with Windows DPAPI using machine scope.
 - Registers only the identity public key with the authenticated Cloudflare API, retrying safely if the network is unavailable.
+- Retrieves and pins the owner's account public identity key when it becomes available; it refuses to silently accept a changed key.
 - Restricts the configuration directory to SYSTEM and local Administrators with Windows ACLs.
 - Runs as a Windows service.
 - Sends an authenticated heartbeat every 15 minutes.
@@ -59,6 +60,6 @@ Enrollment must be performed from an elevated terminal so the configuration can 
 
 The token is protected by DPAPI machine scope and the configuration file is ACL-restricted to SYSTEM and Administrators. A local administrator can still access machine-protected data; this is a Windows machine credential, not protection against a compromised administrator.
 
-The repository now contains an AES-256-GCM encrypted-frame codec, a local cryptographic self-test, and DPAPI-protected persistent agent identity-key storage. The authenticated identity handshake, mobile implementation, and encrypted relay integration are not implemented. Public identity-key registration and lookup APIs are implemented. Therefore this agent deliberately does not process remote-control commands or send screen, keyboard, mouse, or Windows account data. If a binary relay message arrives, it closes the connection with a policy-violation status. The cryptographic frame codec is not active in the relay connection.
+The repository now contains an AES-256-GCM encrypted-frame codec, a local cryptographic self-test, and DPAPI-protected persistent agent identity-key storage. The authenticated identity handshake, mobile implementation, and encrypted relay integration are not implemented. Public identity-key registration and lookup APIs are implemented, and the Windows agent now registers its own key and retrieves the owner's public key. Therefore this agent deliberately does not process remote-control commands or send screen, keyboard, mouse, or Windows account data. If a binary relay message arrives, it closes the connection with a policy-violation status. The cryptographic frame codec is not active in the relay connection.
 
 Do not install this on the test PC yet. The Cloudflare Worker is not deployed, and the complete protocol and integration tests are not finished.
