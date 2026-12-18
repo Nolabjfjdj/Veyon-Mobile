@@ -123,32 +123,35 @@ class MainActivity : Activity() {
                 perform("Préparation de la connexion sécurisée...") { client ->
                     val active = requireSession()
                     val agentKey = Base64Url.decode(client.getDeviceIdentityKey(active, deviceId))
-                    val next = RelayClient(
-                        URL(workerAddress),
-                        active.token,
-                        active.accountId,
-                        deviceId,
-                        agentKey,
-                        object : RelayListener {
-                            override fun onStatus(message: String) {
-                                runOnUiThread { statusText.text = message }
-                            }
+                    try {
+                        val next = RelayClient(
+                            URL(workerAddress),
+                            active.token,
+                            active.accountId,
+                            deviceId,
+                            agentKey,
+                            object : RelayListener {
+                                override fun onStatus(message: String) {
+                                    runOnUiThread { statusText.text = message }
+                                }
 
-                            override fun onAuthenticated() {
-                                runOnUiThread {
-                                    statusText.text = "Connexion chiffrée établie. Le contrôle distant n'est pas encore implémenté."
+                                override fun onAuthenticated() {
+                                    runOnUiThread {
+                                        statusText.text = "Connexion chiffrée établie. Le contrôle distant n'est pas encore implémenté."
+                                    }
+                                }
+
+                                override fun onFailure(message: String) {
+                                    runOnUiThread { statusText.text = "Relais : $message" }
                                 }
                             }
-
-                            override fun onFailure(message: String) {
-                                runOnUiThread { statusText.text = "Relais : $message" }
-                            }
-                        }
-                    )
-                    relayClient?.close()
-                    relayClient = next
-                    next.connect()
-                    agentKey.fill(0)
+                        )
+                        relayClient?.close()
+                        relayClient = next
+                        next.connect()
+                    } finally {
+                        agentKey.fill(0)
+                    }
                     "Connexion au relais en cours..."
                 }
             }
