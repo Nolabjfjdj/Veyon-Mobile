@@ -119,6 +119,7 @@ internal static class CloudClient
         await socket.ConnectAsync(builder.Uri, cancellationToken);
 
         var sessions = new Dictionary<string, AgentHandshakeState>(StringComparer.Ordinal);
+        var sessionLastActivity = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var confirmedSessions = new HashSet<string>(StringComparer.Ordinal);
         try
         {
@@ -136,6 +137,17 @@ internal static class CloudClient
 
                     if (data.Length >= 2 && data[0] == 0x01 && data[1] == 0x01)
                     {
+                        var expiry = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(30);
+                        foreach (var staleKey in sessionLastActivity.Where(pair => pair.Value < expiry).Select(pair => pair.Key).ToArray())
+                        {
+                            sessions[staleKey].Dispose();
+                            sessions.Remove(staleKey);
+                            sessionLastActivity.Remove(staleKey);
+                            confirmedSessions.Remove(staleKey);
+                        }
+
+                        if (sessions.Count >= 4)
+                            throw new InvalidOperationException("La limite de quatre sessions mobiles est atteinte.");
                         if (data.Length < 62)
                             throw new InvalidDataException("Hello mobile incomplet.");
 
@@ -150,6 +162,7 @@ internal static class CloudClient
                             accountIdentity,
                             agentIdentity);
                         sessions.Add(sessionKey, handshake);
+                        sessionLastActivity[sessionKey] = DateTimeOffset.UtcNow;
                         try
                         {
                             await socket.SendAsync(
@@ -161,6 +174,7 @@ internal static class CloudClient
                         catch
                         {
                             sessions.Remove(sessionKey);
+                            sessionLastActivity.Remove(sessionKey);
                             handshake.Dispose();
                             throw;
                         }
@@ -180,6 +194,7 @@ internal static class CloudClient
 
                     RelayHandshake.VerifyKeyConfirmation(
                         state.Codec, data, 0x01, state.TranscriptHash);
+                    sessionLastActivity[key] = DateTimeOffset.UtcNow;
 
                     var confirmation = RelayHandshake.CreateKeyConfirmation(
                         state.Codec, 0x02, state.TranscriptHash);
@@ -208,6 +223,7 @@ internal static class CloudClient
             foreach (var session in sessions.Values)
                 session.Dispose();
             sessions.Clear();
+            sessionLastActivity.Clear();
             confirmedSessions.Clear();
         }
     }
