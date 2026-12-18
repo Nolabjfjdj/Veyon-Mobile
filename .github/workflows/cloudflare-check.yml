@@ -57,5 +57,16 @@ jobs:
           missing = expected - actual
           if missing:
               raise SystemExit(f"Missing schema tables: {sorted(missing)}")
-          print(f"Validated {len(expected)} database tables.")
+          required_columns = {
+              "users": {"identity_public_key"},
+              "devices": {"identity_public_key"},
+          }
+          for table, columns in required_columns.items():
+              actual_columns = {
+                  row[1] for row in connection.execute(f"PRAGMA table_info({table})")
+              }
+              missing_columns = columns - actual_columns
+              if missing_columns:
+                  raise SystemExit(f"Missing columns in {table}: {sorted(missing_columns)}")
+          print(f"Validated {len(expected)} database tables and public identity key columns.")
           PY
