@@ -1,0 +1,75 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace VeyonMobileAgent;
+
+internal static class AgentIdentityStore
+{
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Veyon-Mobile-Agent-Identity-v1");
+
+    public static void Ensure(AgentConfig config)
+    {
+        if (string.IsNullOrWhiteSpace(config.ProtectedIdentityPrivateKey))
+        {
+            if (!string.IsNullOrWhiteSpace(config.IdentityPublicKey))
+                throw new InvalidDataException("Clé publique présente mais clé privée protégée absente.");
+
+            using var generated = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var privateKey = generated.ExportPkcs8PrivateKey();
+            try
+            {
+                var protectedKey = ProtectedData.Protect(privateKey, Entropy, DataProtectionScope.LocalMachine);
+                config.ProtectedIdentityPrivateKey = Convert.ToBase64String(protectedKey);
+                CryptographicOperations.ZeroMemory(protectedKey);
+                config.IdentityPublicKey = ToBase64Url(generated.ExportSubjectPublicKeyInfo());
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(privateKey);
+            }
+            return;
+        }
+
+        using var existing = OpenPrivateKey(config);
+        var derivedPublicKey = ToBase64Url(existing.ExportSubjectPublicKeyInfo());
+        if (string.IsNullOrWhiteSpace(config.IdentityPublicKey))
+        {
+            config.IdentityPublicKey = derivedPublicKey;
+            return;
+        }
+
+        if (!CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(derivedPublicKey),
+            Encoding.ASCII.GetBytes(config.IdentityPublicKey)))
+            throw new CryptographicException("La clé publique ne correspond pas à la clé privée protégée.");
+    }
+
+    public static ECDsa OpenPrivateKey(AgentConfig config)
+    {
+        if (string.IsNullOrWhiteSpace(config.ProtectedIdentityPrivateKey))
+            throw new InvalidDataException("Clé privée d'identité absente.");
+
+        var protectedKey = Convert.FromBase64String(config.ProtectedIdentityPrivateKey);
+        var privateKey = ProtectedData.Unprotect(protectedKey, Entropy, DataProtectionScope.LocalMachine);
+        CryptographicOperations.ZeroMemory(protectedKey);
+
+        try
+        {
+            var key = ECDsa.Create();
+            key.ImportPkcs8PrivateKey(privateKey, out var bytesRead);
+            if (bytesRead != privateKey.Length)
+            {
+                key.Dispose();
+                throw new CryptographicException("Format de clé privée invalide.");
+            }
+            return key;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(privateKey);
+        }
+    }
+
+    private static string ToBase64Url(byte[] value) =>
+        Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}
