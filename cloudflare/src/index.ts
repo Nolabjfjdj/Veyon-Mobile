@@ -553,9 +553,7 @@ async function connectRelay(
   relayHeaders.set("X-Veyon-Internal-Role", role);
   relayHeaders.set("X-Veyon-Internal-User", String(userId));
 
-  const relayUrl = new URL("/connect", request.url);
-  return stub.fetch(new Request(relayUrl, {
-    method: "GET",
+  return stub.fetch(new Request(request, {
     headers: relayHeaders
   }));
 }
@@ -686,7 +684,7 @@ export class DeviceRelay extends DurableObject<Env> {
       return response({ revoked: true });
     }
 
-    if (request.method !== "GET" || new URL(request.url).pathname !== "/connect") {
+    if (request.method !== "GET") {
       return response({ error: "not_found" }, 404);
     }
 
