@@ -9,6 +9,7 @@ internal static class ProtocolSelfTest
     {
         try
         {
+            TestPersistentAgentIdentity();
             using var clientEphemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             using var agentEphemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             var clientPublic = clientEphemeral.ExportSubjectPublicKeyInfo();
@@ -90,6 +91,66 @@ internal static class ProtocolSelfTest
             Console.Error.WriteLine("Protocol self-test failed: " + exception.Message);
             return 1;
         }
+    }
+
+    private static void TestPersistentAgentIdentity()
+    {
+        var config = new AgentConfig();
+        AgentIdentityStore.Ensure(config);
+        if (string.IsNullOrWhiteSpace(config.IdentityPublicKey) ||
+            string.IsNullOrWhiteSpace(config.ProtectedIdentityPrivateKey))
+            throw new CryptographicException("Agent identity key was not created.");
+
+        var firstPublicKey = config.IdentityPublicKey;
+        var publicKeyBytes = Convert.FromBase64String(
+            firstPublicKey.Replace('-', '+').Replace('_', '/') +
+            new string('=', (4 - firstPublicKey.Length % 4) % 4));
+        var payload = Encoding.UTF8.GetBytes("Veyon-Mobile agent identity self-test");
+
+        try
+        {
+            using var verifier = ECDsa.Create();
+            verifier.ImportSubjectPublicKeyInfo(publicKeyBytes, out var bytesRead);
+            if (bytesRead != publicKeyBytes.Length)
+                throw new CryptographicException("Invalid agent identity public key.");
+
+            using (var signer = AgentIdentityStore.OpenPrivateKey(config))
+            {
+                var signature = signer.SignData(payload, HashAlgorithmName.SHA256);
+                try
+                {
+                    if (!verifier.VerifyData(payload, signature, HashAlgorithmName.SHA256))
+                        throw new CryptographicException("Agent identity signature verification failed.");
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(signature);
+                }
+            }
+
+            AgentIdentityStore.Ensure(config);
+            if (config.IdentityPublicKey != firstPublicKey)
+                throw new CryptographicException("Agent identity changed after reload.");
+
+            using var reloadedSigner = AgentIdentityStore.OpenPrivateKey(config);
+            var reloadedSignature = reloadedSigner.SignData(payload, HashAlgorithmName.SHA256);
+            try
+            {
+                if (!verifier.VerifyData(payload, reloadedSignature, HashAlgorithmName.SHA256))
+                    throw new CryptographicException("Reloaded agent identity could not sign.");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(reloadedSignature);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(publicKeyBytes);
+            CryptographicOperations.ZeroMemory(payload);
+        }
+
+        Console.WriteLine("PASS: persistent P-256 agent identity protected with Windows DPAPI");
     }
 
     private static void AssertFrame(DecryptedFrame actual, byte type, ulong sequence, byte[] payload)
