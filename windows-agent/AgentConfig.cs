@@ -12,6 +12,7 @@ internal sealed class AgentConfig
     public string ProtectedToken { get; set; } = "";
     public string ProtectedIdentityPrivateKey { get; set; } = "";
     public string IdentityPublicKey { get; set; } = "";
+    public string AccountIdentityPublicKey { get; set; } = "";
 }
 
 internal static class AgentConfigStore
