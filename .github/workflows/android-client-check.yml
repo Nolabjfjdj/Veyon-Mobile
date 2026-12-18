@@ -41,4 +41,4 @@ jobs:
           gradle-version: "8.13"
 
       - name: Compile Android client
-        run: gradle -p android-client assembleDebug
+        run: gradle -p android-client assembleDebug testDebugUnitTest
