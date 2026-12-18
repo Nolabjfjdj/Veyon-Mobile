@@ -548,13 +548,12 @@ async function connectRelay(
   }
 
   const stub = env.DEVICE_RELAY.get(env.DEVICE_RELAY.idFromName(deviceId));
-  return stub.fetch(new Request("https://relay.internal/connect", {
-    method: "GET",
-    headers: {
-      "Upgrade": "websocket",
-      "X-Veyon-Internal-Role": role,
-      "X-Veyon-Internal-User": String(userId)
-    }
+  const relayHeaders = new Headers(request.headers);
+  relayHeaders.set("X-Veyon-Internal-Role", role);
+  relayHeaders.set("X-Veyon-Internal-User", String(userId));
+
+  return stub.fetch(new Request(request, {
+    headers: relayHeaders
   }));
 }
 
