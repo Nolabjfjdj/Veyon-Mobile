@@ -16,8 +16,8 @@ This directory contains the isolated backend for Veyon-Mobile. It does not modif
 
 - Workers: HTTPS API entry point.
 - D1: account, session, pairing-code, and device metadata.
-- Durable Objects: planned coordination point for each PC's authenticated live connection.
-- Windows agent: will make outbound connections only. No public inbound Windows port and no public Veyon port 11100.
+- Durable Objects: per-PC coordination point for authenticated live connections.
+- Windows agent: separate .NET 8 Windows service, outbound-only. No public inbound Windows port and no public Veyon port 11100.
 - Mobile clients: Android and iOS, authenticated separately from local Windows accounts.
 
 The relay protocol must forward end-to-end encrypted control payloads. Cloudflare should not receive Windows passwords, desktop screenshots in plaintext, or raw keyboard/mouse events that are not protected by the client protocol.
@@ -59,7 +59,7 @@ Sessions last 30 days. The Worker stores only a SHA-256 hash of each session tok
 2. The API returns an eight-digit code valid for five minutes. Each account can create at most 20 codes per hour.
 3. The Windows agent sends `POST /v1/agents/enroll` with JSON fields `code` and `name`.
 4. The API consumes the code once, creates a device record, and returns a per-device bearer token.
-5. The agent stores that token securely and calls `POST /v1/agents/heartbeat` with it.
+5. The Windows agent stores that token protected by Windows DPAPI machine scope, restricts its configuration directory to SYSTEM and Administrators, and calls `POST /v1/agents/heartbeat` with it.
 6. The mobile client calls `GET /v1/devices` with its account session token.
 7. Either client opens a WebSocket to `GET /v1/devices/{deviceId}/relay` with its bearer token. The API determines the role from the credential: a device token is the agent; an account session is the mobile client.
 8. The relay forwards binary frames between authenticated connections belonging to the same device owner. Text frames are rejected. Revoking a device deletes its credentials and closes all active relay sockets.
@@ -83,14 +83,15 @@ The GitHub Actions workflow `.github/workflows/cloudflare-check.yml` runs on cha
 - Password recovery, account deletion, and email verification are not implemented.
 - The relay forwards binary frames only, up to 256 KiB each, and allows one agent plus up to four mobile connections per PC.
 - The relay transports opaque bytes but does not itself encrypt them. End-to-end encryption must be implemented and verified in the Windows agent and mobile clients before sending sensitive screen or input data.
+- The Windows agent currently implements enrollment, DPAPI-protected token storage, Windows service hosting, heartbeats, and an outbound relay connection. It deliberately rejects relay data because the end-to-end encrypted control protocol is not implemented.
 - The API has not yet been built or tested against Cloudflare's runtime.
-- The backend is not production-ready and must not be used to connect a real Windows PC yet.
+- The backend and agent are not production-ready and must not be used to connect a real Windows PC yet.
 
 ## Next implementation steps
 
 1. Add automated tests for registration, challenge login, expiry, pairing, token handling, and rate limits.
 2. Implement and verify client-side end-to-end encryption for relay frames.
-3. Implement the Windows agent and mobile client protocol.
+3. Complete and test the Windows agent's relay protocol and implement the Android and iOS clients.
 4. Add automated integration tests for relay authorization, ownership isolation, connection limits, revocation, and frame limits.
 5. Test the complete flow before enabling remote control.
 
