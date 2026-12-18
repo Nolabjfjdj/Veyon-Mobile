@@ -508,6 +508,80 @@ async function heartbeat(request: Request, env: Env): Promise<Response> {
   return response({ ok: true });
 }
 
+
+async function connectRelay(
+  request: Request,
+  env: Env,
+  deviceId: string
+): Promise<Response> {
+  if (request.method !== "GET" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return response({ error: "websocket_upgrade_required" }, 426);
+  }
+
+  const device = await authenticateDevice(request, env);
+  let role: "agent" | "mobile";
+  let userId: number;
+
+  if (device && device.id === deviceId) {
+    role = "agent";
+    userId = device.user_id;
+  } else {
+    const sessionUserId = await authenticateSession(request, env);
+    if (!sessionUserId) {
+      return response({ error: "unauthorized" }, 401);
+    }
+
+    const ownedDevice = await env.DB.prepare(
+      "SELECT id FROM devices WHERE id = ? AND user_id = ?"
+    ).bind(deviceId, sessionUserId).first<{ id: string }>();
+
+    if (!ownedDevice) {
+      return response({ error: "device_not_found" }, 404);
+    }
+
+    role = "mobile";
+    userId = sessionUserId;
+  }
+
+  const stub = env.DEVICE_RELAY.get(env.DEVICE_RELAY.idFromName(deviceId));
+  return stub.fetch(new Request("https://relay.internal/connect", {
+    method: "GET",
+    headers: {
+      "Upgrade": "websocket",
+      "X-Veyon-Internal-Role": role,
+      "X-Veyon-Internal-User": String(userId)
+    }
+  }));
+}
+
+async function revokeDevice(
+  env: Env,
+  userId: number,
+  deviceId: string
+): Promise<Response> {
+  const device = await env.DB.prepare(
+    "SELECT id FROM devices WHERE id = ? AND user_id = ?"
+  ).bind(deviceId, userId).first<{ id: string }>();
+
+  if (!device) {
+    return response({ error: "device_not_found" }, 404);
+  }
+
+  await env.DB.prepare(
+    "DELETE FROM devices WHERE id = ? AND user_id = ?"
+  ).bind(deviceId, userId).run();
+
+  const stub = env.DEVICE_RELAY.get(env.DEVICE_RELAY.idFromName(deviceId));
+  await stub.fetch(new Request("https://relay.internal/revoke", {
+    method: "POST",
+    headers: {
+      "X-Veyon-Internal-Action": "revoke"
+    }
+  }));
+
+  return response({ revoked: true, deviceId });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -541,6 +615,11 @@ export default {
       return heartbeat(request, env);
     }
 
+    const relayMatch = /^\\/v1\\/devices\\/([0-9a-f-]{36})\\/relay$/i.exec(url.pathname);
+    if (relayMatch) {
+      return connectRelay(request, env, relayMatch[1]);
+    }
+
     const userId = await authenticateSession(request, env);
     if (!userId) {
       return response({ error: "unauthorized" }, 401);
@@ -554,18 +633,150 @@ export default {
       return listDevices(env, userId);
     }
 
+    if (request.method === "DELETE" && url.pathname === "/v1/sessions/current") {
+      const authorization = request.headers.get("Authorization") || "";
+      const match = /^Bearer ([A-Za-z0-9_-]{40,64})$/.exec(authorization);
+      if (!match) {
+        return response({ error: "unauthorized" }, 401);
+      }
+
+      await env.DB.prepare(
+        "DELETE FROM sessions WHERE token_hash = ? AND user_id = ?"
+      ).bind(await sha256(match[1]), userId).run();
+
+      return response({ loggedOut: true });
+    }
+
+    const deviceMatch = /^\\/v1\\/devices\\/([0-9a-f-]{36})$/i.exec(url.pathname);
+    if (request.method === "DELETE" && deviceMatch) {
+      return revokeDevice(env, userId, deviceMatch[1]);
+    }
+
     return response({ error: "not_found" }, 404);
   }
 };
 
+const MAX_RELAY_FRAME_BYTES = 256 * 1024;
+const MAX_MOBILE_CONNECTIONS = 4;
+
+interface RelayAttachment {
+  role: "agent" | "mobile";
+  userId: number;
+  connectedAt: number;
+}
+
 export class DeviceRelay extends DurableObject<Env> {
-  async fetch(): Promise<Response> {
-    return response(
-      {
-        error: "relay_not_enabled",
-        message: "The authenticated encrypted relay will be added after the agent protocol is implemented."
-      },
-      503
-    );
+  async fetch(request: Request): Promise<Response> {
+    const action = request.headers.get("X-Veyon-Internal-Action");
+
+    if (request.method === "POST" && action === "revoke") {
+      for (const socket of this.ctx.getWebSockets()) {
+        try {
+          socket.close(4003, "Device revoked");
+        } catch {
+          socket.close();
+        }
+      }
+      return response({ revoked: true });
+    }
+
+    if (request.method !== "GET" || new URL(request.url).pathname !== "/connect") {
+      return response({ error: "not_found" }, 404);
+    }
+
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return response({ error: "websocket_upgrade_required" }, 426);
+    }
+
+    const role = request.headers.get("X-Veyon-Internal-Role");
+    const userIdValue = request.headers.get("X-Veyon-Internal-User") || "";
+    const userId = Number(userIdValue);
+
+    if ((role !== "agent" && role !== "mobile") || !Number.isSafeInteger(userId) || userId < 1) {
+      return response({ error: "unauthorized" }, 401);
+    }
+
+    if (role === "mobile" && this.ctx.getWebSockets("mobile").length >= MAX_MOBILE_CONNECTIONS) {
+      return response({ error: "too_many_mobile_connections" }, 429);
+    }
+
+    if (role === "agent") {
+      for (const existing of this.ctx.getWebSockets("agent")) {
+        try {
+          existing.close(4001, "Agent connection replaced");
+        } catch {
+          existing.close();
+        }
+      }
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    this.ctx.acceptWebSocket(server, [role]);
+    const attachment: RelayAttachment = {
+      role,
+      userId,
+      connectedAt: Date.now()
+    };
+    server.serializeAttachment(attachment);
+
+    return new Response(null, {
+      status: 101,
+      webSocket: client
+    });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const attachment = ws.deserializeAttachment() as RelayAttachment | null;
+
+    if (!attachment || (attachment.role !== "agent" && attachment.role !== "mobile")) {
+      ws.close(1008, "Invalid connection state");
+      return;
+    }
+
+    if (typeof message !== "object" || message.byteLength > MAX_RELAY_FRAME_BYTES) {
+      ws.close(typeof message === "string" ? 1003 : 1009, "Invalid or oversized relay frame");
+      return;
+    }
+
+    const targetRole = attachment.role === "agent" ? "mobile" : "agent";
+    const recipients = this.ctx.getWebSockets(targetRole);
+
+    for (const recipient of recipients) {
+      const recipientState = recipient.deserializeAttachment() as RelayAttachment | null;
+      if (!recipientState || recipientState.userId !== attachment.userId) {
+        continue;
+      }
+
+      if (recipient.readyState === WebSocket.OPEN) {
+        try {
+          recipient.send(message);
+        } catch {
+          try {
+            recipient.close(1011, "Relay delivery failed");
+          } catch {
+            recipient.close();
+          }
+        }
+      }
+    }
+  }
+
+  async webSocketClose(
+    ws: WebSocket,
+    code: number,
+    reason: string,
+    wasClean: boolean
+  ): Promise<void> {
+    if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) {
+      ws.close(code, reason);
+    } else {
+      ws.close();
+    }
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    ws.close(1011, "WebSocket error");
   }
 }
