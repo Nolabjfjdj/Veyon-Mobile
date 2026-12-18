@@ -39,6 +39,25 @@ internal static class CloudClient
             root.GetProperty("token").GetString() ?? throw new InvalidDataException("Jeton absent."));
     }
 
+    public static async Task RegisterDeviceIdentityKeyAsync(
+        Uri server,
+        string token,
+        string publicKey,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(server, "/v1/agents/identity-key"))
+        {
+            Content = JsonContent.Create(new { publicKey })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await Http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new InvalidOperationException("L'association de ce PC a été révoquée.");
+        if (response.StatusCode == HttpStatusCode.Conflict)
+            throw new CryptographicException("Une autre identité est déjà enregistrée pour ce PC.");
+        response.EnsureSuccessStatusCode();
+    }
+
     public static async Task HeartbeatAsync(Uri server, string token, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(server, "/v1/agents/heartbeat"));
