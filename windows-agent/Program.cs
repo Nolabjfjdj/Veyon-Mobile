@@ -21,6 +21,8 @@ internal static class Program
             {
                 case "enroll":
                     return await EnrollAsync(args[1..]);
+                case "protocol-self-test":
+                    return ProtocolSelfTest.Run();
                 case "install":
                     AgentConfigStore.Load();
                     var executable = Environment.ProcessPath
@@ -125,6 +127,7 @@ internal static class Program
     {
         Console.WriteLine("Veyon-Mobile Windows Agent");
         Console.WriteLine("  enroll --server https://worker.example.workers.dev --code 12345678 --name \"Salle 01\"");
+        Console.WriteLine("  protocol-self-test");
         Console.WriteLine("  install");
         Console.WriteLine("  uninstall");
         Console.WriteLine("  run");
