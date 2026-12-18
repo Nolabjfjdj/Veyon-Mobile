@@ -67,6 +67,33 @@ internal static class AgentIdentityStore
         }
     }
 
+    public static ECDsa ImportPublicKey(string value)
+    {
+        ValidatePublicKey(value);
+        var normalized = value.Replace('-', '+').Replace('_', '/');
+        var bytes = Convert.FromBase64String(normalized + new string('=', (4 - normalized.Length % 4) % 4));
+        try
+        {
+            var key = ECDsa.Create();
+            try
+            {
+                key.ImportSubjectPublicKeyInfo(bytes, out var bytesRead);
+                if (bytesRead != bytes.Length)
+                    throw new CryptographicException("Format de clé publique invalide.");
+                return key;
+            }
+            catch
+            {
+                key.Dispose();
+                throw;
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
     public static ECDsa OpenPrivateKey(AgentConfig config)
     {
         if (string.IsNullOrWhiteSpace(config.ProtectedIdentityPrivateKey))
