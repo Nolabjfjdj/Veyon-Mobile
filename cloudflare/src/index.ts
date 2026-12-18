@@ -4,7 +4,8 @@ interface UserRow {
   id: number;
   username: string;
   password_salt: string;
-  password_hash: string;
+  verifier_ciphertext: string;
+  verifier_iv: string;
 }
 
 interface SessionRow {
@@ -28,14 +29,23 @@ interface DeviceAuthRow {
   user_id: number;
 }
 
+interface LoginChallengeRow {
+  id: string;
+  user_id: number | null;
+  challenge: string;
+  expires_at: number;
+  used_at: number | null;
+}
+
 export interface Env {
+  AUTH_PEPPER: string;
   DB: D1Database;
   DEVICE_RELAY: DurableObjectNamespace<DeviceRelay>;
 }
 
 const SESSION_LIFETIME = 30 * 24 * 60 * 60 * 1000;
 const PAIRING_LIFETIME = 5 * 60 * 1000;
-const PASSWORD_ITERATIONS = 210000;
+const LOGIN_CHALLENGE_LIFETIME = 60 * 1000;
 
 function response(data: unknown, status = 200): Response {
   return Response.json(data, {
@@ -91,27 +101,6 @@ async function sha256(value: string): Promise<string> {
   return toBase64Url(new Uint8Array(digest));
 }
 
-async function derivePassword(password: string, salt: Uint8Array): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"]
-  );
-  const bits = await crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      salt,
-      iterations: PASSWORD_ITERATIONS,
-      hash: "SHA-256"
-    },
-    key,
-    256
-  );
-  return new Uint8Array(bits);
-}
-
 function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) {
     return false;
@@ -125,6 +114,39 @@ function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
 
 function createToken(): string {
   return toBase64Url(randomBytes(32));
+}
+
+async function getPepperKey(env: Env): Promise<CryptoKey> {
+  const raw = fromBase64Url(env.AUTH_PEPPER);
+  if (raw.length !== 32) {
+    throw new Error("AUTH_PEPPER must be a base64url-encoded 32-byte secret.");
+  }
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+async function encryptVerifier(verifier: Uint8Array, env: Env): Promise<{ ciphertext: string; iv: string }> {
+  const iv = randomBytes(12);
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    await getPepperKey(env),
+    verifier
+  );
+  return {
+    ciphertext: toBase64Url(new Uint8Array(encrypted)),
+    iv: toBase64Url(iv)
+  };
+}
+
+async function decryptVerifier(user: UserRow, env: Env): Promise<Uint8Array> {
+  const decrypted = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv: fromBase64Url(user.verifier_iv)
+    },
+    await getPepperKey(env),
+    fromBase64Url(user.verifier_ciphertext)
+  );
+  return new Uint8Array(decrypted);
 }
 
 async function authenticateSession(request: Request, env: Env): Promise<number | null> {
@@ -181,6 +203,10 @@ async function allowAttempt(
     "INSERT INTO auth_attempts (ip_hash, action, created_at) VALUES (?, ?, ?)"
   ).bind(ipHash, action, now).run();
 
+  await env.DB.prepare(
+    "DELETE FROM auth_attempts WHERE created_at < ?"
+  ).bind(now - 24 * 60 * 60 * 1000).run();
+
   return true;
 }
 
@@ -191,22 +217,38 @@ async function registerAccount(request: Request, env: Env): Promise<Response> {
 
   const body = await readJson(request);
   const username = typeof body?.username === "string" ? body.username.trim().toLowerCase() : "";
-  const password = typeof body?.password === "string" ? body.password : "";
+  const saltValue = typeof body?.salt === "string" ? body.salt : "";
+  const verifierValue = typeof body?.verifier === "string" ? body.verifier : "";
 
-  if (!/^[a-z0-9_]{3,32}$/.test(username) || password.length < 12 || password.length > 128) {
-    return response({
-      error: "invalid_input",
-      message: "Username must contain 3 to 32 lowercase letters, numbers or underscores. Password must contain 12 to 128 characters."
-    }, 400);
+  if (!/^[a-z0-9_]{3,32}$/.test(username)) {
+    return response({ error: "invalid_input", message: "Invalid username." }, 400);
   }
 
-  const salt = randomBytes(16);
-  const passwordHash = await derivePassword(password, salt);
+  let salt: Uint8Array;
+  let verifier: Uint8Array;
+  try {
+    salt = fromBase64Url(saltValue);
+    verifier = fromBase64Url(verifierValue);
+  } catch {
+    return response({ error: "invalid_input" }, 400);
+  }
+
+  if (salt.length !== 16 || verifier.length !== 32) {
+    return response({ error: "invalid_input" }, 400);
+  }
+
+  const encrypted = await encryptVerifier(verifier, env);
 
   try {
     await env.DB.prepare(
-      "INSERT INTO users (username, password_salt, password_hash, created_at) VALUES (?, ?, ?, ?)"
-    ).bind(username, toBase64Url(salt), toBase64Url(passwordHash), Date.now()).run();
+      "INSERT INTO users (username, password_salt, verifier_ciphertext, verifier_iv, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(
+      username,
+      toBase64Url(salt),
+      encrypted.ciphertext,
+      encrypted.iv,
+      Date.now()
+    ).run();
   } catch {
     return response({ error: "username_unavailable" }, 409);
   }
@@ -214,37 +256,95 @@ async function registerAccount(request: Request, env: Env): Promise<Response> {
   return response({ created: true }, 201);
 }
 
-async function createSession(request: Request, env: Env): Promise<Response> {
-  if (!await allowAttempt(request, env, "login", 10, 15 * 60 * 1000)) {
+async function createLoginChallenge(request: Request, env: Env): Promise<Response> {
+  if (!await allowAttempt(request, env, "login_challenge", 10, 15 * 60 * 1000)) {
     return response({ error: "rate_limited" }, 429);
   }
 
   const body = await readJson(request);
   const username = typeof body?.username === "string" ? body.username.trim().toLowerCase() : "";
-  const password = typeof body?.password === "string" ? body.password : "";
 
-  if (!username || !password || password.length > 128) {
+  if (!/^[a-z0-9_]{3,32}$/.test(username)) {
+    return response({ error: "invalid_input" }, 400);
+  }
+
+  const user = await env.DB.prepare(
+    "SELECT id, username, password_salt, verifier_ciphertext, verifier_iv FROM users WHERE username = ?"
+  ).bind(username).first<UserRow>();
+
+  const id = crypto.randomUUID();
+  const challenge = toBase64Url(randomBytes(32));
+  const salt = user?.password_salt ?? toBase64Url(randomBytes(16));
+  const now = Date.now();
+
+  await env.DB.prepare(
+    "INSERT INTO login_challenges (id, user_id, challenge, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(id, user?.id ?? null, challenge, now, now + LOGIN_CHALLENGE_LIFETIME).run();
+
+  return response({
+    challengeId: id,
+    challenge,
+    salt,
+    expiresAt: now + LOGIN_CHALLENGE_LIFETIME
+  });
+}
+
+async function createSession(request: Request, env: Env): Promise<Response> {
+  const body = await readJson(request);
+  const challengeId = typeof body?.challengeId === "string" ? body.challengeId : "";
+  const proofValue = typeof body?.proof === "string" ? body.proof : "";
+
+  let proof: Uint8Array;
+  try {
+    proof = fromBase64Url(proofValue);
+  } catch {
+    return response({ error: "invalid_credentials" }, 401);
+  }
+
+  if (!challengeId || proof.length !== 32) {
+    return response({ error: "invalid_credentials" }, 401);
+  }
+
+  const now = Date.now();
+  const challenge = await env.DB.prepare(
+    "SELECT id, user_id, challenge, expires_at, used_at FROM login_challenges WHERE id = ? AND expires_at > ? AND used_at IS NULL"
+  ).bind(challengeId, now).first<LoginChallengeRow>();
+
+  if (!challenge || challenge.user_id === null) {
     return response({ error: "invalid_credentials" }, 401);
   }
 
   const user = await env.DB.prepare(
-    "SELECT id, username, password_salt, password_hash FROM users WHERE username = ?"
-  ).bind(username).first<UserRow>();
+    "SELECT id, username, password_salt, verifier_ciphertext, verifier_iv FROM users WHERE id = ?"
+  ).bind(challenge.user_id).first<UserRow>();
 
   if (!user) {
     return response({ error: "invalid_credentials" }, 401);
   }
 
-  const salt = fromBase64Url(user.password_salt);
-  const expected = fromBase64Url(user.password_hash);
-  const actual = await derivePassword(password, salt);
+  const verifier = await decryptVerifier(user, env);
+  const hmacKey = await crypto.subtle.importKey(
+    "raw",
+    verifier,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const expected = new Uint8Array(await crypto.subtle.sign(
+    "HMAC",
+    hmacKey,
+    fromBase64Url(challenge.challenge)
+  ));
 
-  if (!constantTimeEqual(actual, expected)) {
+  const consumed = await env.DB.prepare(
+    "UPDATE login_challenges SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?"
+  ).bind(now, challengeId, now).run();
+
+  if ((consumed.meta.changes ?? 0) !== 1 || !constantTimeEqual(expected, proof)) {
     return response({ error: "invalid_credentials" }, 401);
   }
 
   const token = createToken();
-  const now = Date.now();
   await env.DB.prepare(
     "INSERT INTO sessions (user_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?)"
   ).bind(user.id, await sha256(token), now, now + SESSION_LIFETIME).run();
@@ -260,8 +360,9 @@ async function createSession(request: Request, env: Env): Promise<Response> {
   });
 }
 
-async function createPairing(request: Request, env: Env, userId: number): Promise<Response> {
-  const code = String(Math.floor(Math.random() * 100000000)).padStart(8, "0");
+async function createPairing(env: Env, userId: number): Promise<Response> {
+  const random = new DataView(randomBytes(4).buffer).getUint32(0);
+  const code = String(random % 100000000).padStart(8, "0");
   const now = Date.now();
 
   await env.DB.prepare(
@@ -360,6 +461,10 @@ export default {
       return registerAccount(request, env);
     }
 
+    if (request.method === "POST" && url.pathname === "/v1/sessions/challenge") {
+      return createLoginChallenge(request, env);
+    }
+
     if (request.method === "POST" && url.pathname === "/v1/sessions") {
       return createSession(request, env);
     }
@@ -378,7 +483,7 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/v1/pairings") {
-      return createPairing(request, env, userId);
+      return createPairing(env, userId);
     }
 
     if (request.method === "GET" && url.pathname === "/v1/devices") {
