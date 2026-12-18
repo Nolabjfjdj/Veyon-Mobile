@@ -25,7 +25,7 @@ internal static class Program
                     AgentConfigStore.Load();
                     var executable = Environment.ProcessPath
                         ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
-                    return RunSc("create", ServiceName, "binPath=", $"\\"{executable}\\" run", "start=", "auto")
+                    return RunSc("create", ServiceName, "binPath=", $"\"{executable}\" run", "start=", "auto")
                         && RunSc("description", ServiceName, "Veyon-Mobile outbound Windows agent")
                         ? 0 : 1;
                 case "uninstall":
