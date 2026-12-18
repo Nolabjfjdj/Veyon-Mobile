@@ -22,7 +22,10 @@ internal static class Program
                 case "enroll":
                     return await EnrollAsync(args[1..]);
                 case "install":
-                    return RunSc("create", ServiceName, "binPath=", $"\\"{Environment.ProcessPath}\\" run", "start=", "auto")
+                    AgentConfigStore.Load();
+                    var executable = Environment.ProcessPath
+                        ?? throw new InvalidOperationException("Chemin de l'exécutable introuvable.");
+                    return RunSc("create", ServiceName, "binPath=", $"\\"{executable}\\" run", "start=", "auto")
                         && RunSc("description", ServiceName, "Veyon-Mobile outbound Windows agent")
                         ? 0 : 1;
                 case "uninstall":
@@ -101,17 +104,6 @@ internal static class Program
 
     private static bool RunSc(params string[] arguments)
     {
-        using var process = Process.Start(new ProcessStartInfo
-        {
-            FileName = "sc.exe",
-            ArgumentList = { },
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        });
-        if (process is null) return false;
-        process.Dispose();
         var startInfo = new ProcessStartInfo("sc.exe")
         {
             UseShellExecute = false,
