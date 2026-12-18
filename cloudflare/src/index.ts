@@ -549,10 +549,13 @@ async function connectRelay(
 
   const stub = env.DEVICE_RELAY.get(env.DEVICE_RELAY.idFromName(deviceId));
   const relayHeaders = new Headers(request.headers);
+  relayHeaders.delete("Authorization");
   relayHeaders.set("X-Veyon-Internal-Role", role);
   relayHeaders.set("X-Veyon-Internal-User", String(userId));
 
-  return stub.fetch(new Request(request, {
+  const relayUrl = new URL("/connect", request.url);
+  return stub.fetch(new Request(relayUrl, {
+    method: "GET",
     headers: relayHeaders
   }));
 }
