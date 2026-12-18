@@ -10,6 +10,8 @@ internal sealed class AgentConfig
     public string DeviceId { get; set; } = "";
     public string DeviceName { get; set; } = "";
     public string ProtectedToken { get; set; } = "";
+    public string ProtectedIdentityPrivateKey { get; set; } = "";
+    public string IdentityPublicKey { get; set; } = "";
 }
 
 internal static class AgentConfigStore
