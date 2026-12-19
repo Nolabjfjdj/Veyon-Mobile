@@ -19,7 +19,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: site.veyon.mobile
-        PRODUCT_NAME: Veyon Mobile
+        PRODUCT_NAME: VeyonMobile
         INFOPLIST_KEY_CFBundleDisplayName: Veyon Mobile
         INFOPLIST_KEY_LSRequiresIPhoneOS: YES
         GENERATE_INFOPLIST_FILE: YES
@@ -34,6 +34,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: site.veyon.mobile.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/VeyonMobile.app/VeyonMobile"
+        BUNDLE_LOADER: "$(TEST_HOST)"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
 schemes:
