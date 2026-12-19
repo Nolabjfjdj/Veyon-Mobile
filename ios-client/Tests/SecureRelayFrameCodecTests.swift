@@ -45,7 +45,9 @@ final class SecureRelayFrameCodecTests: XCTestCase {
 
         _ = try agent.decrypt(frame)
         XCTAssertThrowsError(try agent.decrypt(frame)) { error in
-            XCTAssertEqual(error as? RelayProtocolError, .replay)
+            guard case RelayProtocolError.replay = error else {
+                return XCTFail("Expected replay rejection, got \(error)")
+            }
         }
     }
 
