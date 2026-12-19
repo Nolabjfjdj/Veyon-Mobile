@@ -1,0 +1,138 @@
+import SwiftUI
+
+struct ContentView: View {
+    @State private var server = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var cloudSession: CloudSession?
+    @State private var devices: [CloudDevice] = []
+    @State private var pairingCode: PairingCode?
+    @State private var status = "Entre l'adresse HTTPS du Worker Cloudflare pour commencer."
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Serveur") {
+                    TextField("URL HTTPS du Worker Cloudflare", text: $server)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                }
+
+                Section("Compte") {
+                    TextField("Nom de compte", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Mot de passe", text: $password)
+                    HStack {
+                        Button("Créer un compte") {
+                            run { api in
+                                try await api.register(username: username, password: password)
+                                password = ""
+                                status = "Compte créé. Connecte-toi maintenant."
+                            }
+                        }
+                        .disabled(busy || cloudSession != nil)
+                        Button("Se connecter") {
+                            run { api in
+                                let loggedIn = try await api.login(username: username, password: password)
+                                password = ""
+                                cloudSession = loggedIn
+                                try saveSession(loggedIn)
+                                devices = try await api.listDevices(loggedIn)
+                                status = "Connecté en tant que \(loggedIn.username)."
+                            }
+                        }
+                        .disabled(busy || cloudSession != nil)
+                    }
+                }
+
+                if let cloudSession {
+                    Section("Session") {
+                        Text("Connecté : \(cloudSession.username)")
+                        Button("Actualiser les PC") {
+                            run { api in
+                                devices = try await api.listDevices(cloudSession)
+                                status = "Liste des PC actualisée."
+                            }
+                        }
+                        Button("Créer un code d'association") {
+                            run { api in
+                                pairingCode = try await api.createPairingCode(cloudSession)
+                                status = "Code d'association créé."
+                            }
+                        }
+                        if let pairingCode {
+                            Text(pairingCode.code)
+                                .font(.system(size: 28, weight: .bold, design: .monospaced))
+                            Text("Valable \(pairingCode.expiresInSeconds / 60) minute(s).")
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("Se déconnecter", role: .destructive) {
+                            run { api in
+                                try await api.logout(cloudSession)
+                                self.cloudSession = nil
+                                devices = []
+                                pairingCode = nil
+                                try SecureStore.shared.delete("cloud-session-v1")
+                                status = "Déconnecté."
+                            }
+                        }
+                    }
+
+                    Section("Ordinateurs associés") {
+                        if devices.isEmpty {
+                            Text("Aucun PC associé.").foregroundStyle(.secondary)
+                        } else {
+                            ForEach(devices) { device in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(device.name).font(.headline)
+                                    Text(device.id)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                    Text(device.lastSeenAt.map { "Dernière activité : \($0)" } ?? "Jamais connecté")
+                                        .font(.caption)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("État") {
+                    if busy { ProgressView() }
+                    Text(status).font(.footnote).textSelection(.enabled)
+                }
+            }
+            .navigationTitle("Veyon Mobile")
+            .task { restoreSession() }
+        }
+    }
+
+    private func run(_ operation: @escaping (CloudAPI) async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        status = "Opération en cours..."
+        Task {
+            defer { busy = false }
+            do {
+                let api = try CloudAPI(server: server)
+                try await operation(api)
+            } catch {
+                status = error.localizedDescription
+            }
+        }
+    }
+
+    private func saveSession(_ session: CloudSession) throws {
+        try SecureStore.shared.write(JSONEncoder().encode(session), account: "cloud-session-v1")
+    }
+
+    private func restoreSession() {
+        guard let data = try? SecureStore.shared.read("cloud-session-v1"),
+              let saved = try? JSONDecoder().decode(CloudSession.self, from: data),
+              saved.expiresAt > Int64(Date().timeIntervalSince1970) else { return }
+        cloudSession = saved
+        status = "Session enregistrée pour \(saved.username). Renseigne l'URL du Worker."
+    }
+}
