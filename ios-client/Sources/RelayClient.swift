@@ -51,6 +51,7 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
         components.path = "/v1/devices/\(deviceID)/relay"
         guard let relayURL = components.url else { throw CloudAPIError.invalidServer }
 
+        let state = try MobileRelayHandshake.create(accountID: cloudSession.accountId, deviceID: deviceID)
         var request = URLRequest(
             url: relayURL,
             cachePolicy: .reloadIgnoringLocalCacheData,
@@ -64,8 +65,6 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
         urlSession = session
         let task = session.webSocketTask(with: request)
         socket = task
-
-        let state = try MobileRelayHandshake.create(accountID: cloudSession.accountId, deviceID: deviceID)
         handshake = state
         onStatus("Ouverture du relais sécurisé...")
         task.resume()
@@ -83,17 +82,7 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
 
     func close() {
         guard !closed else { return }
-        closed = true
-        receiveTask?.cancel()
-        receiveTask = nil
-        socket?.cancel(with: .normalClosure, reason: nil)
-        socket = nil
-        handshake = nil
-        relaySession?.close()
-        relaySession = nil
-        agentIdentitySPKI.resetBytes(in: 0..<agentIdentitySPKI.count)
-        urlSession?.invalidateAndCancel()
-        urlSession = nil
+        cleanupTransport(cancelSocket: true)
     }
 
     func urlSession(
@@ -110,10 +99,9 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
         didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
         reason: Data?
     ) {
-        if !closed {
-            cleanup()
-            onStatus("Connexion relais fermée.")
-        }
+        guard !closed else { return }
+        cleanupTransport(cancelSocket: false)
+        onStatus("Connexion relais fermée.")
     }
 
     private func receiveLoop(_ task: URLSessionWebSocketTask) async {
@@ -170,15 +158,27 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
 
     private func fail(_ error: Error) {
         guard !closed else { return }
-        cleanup()
-        socket?.cancel(with: .policyViolation, reason: "Relay protocol validation failed".data(using: .utf8))
+        cleanupTransport(cancelSocket: true)
         onFailure(error.localizedDescription)
     }
 
-    private func cleanup() {
+    private func cleanupTransport(cancelSocket: Bool) {
+        closed = true
+        receiveTask?.cancel()
+        receiveTask = nil
+        if cancelSocket {
+            socket?.cancel(
+                with: .policyViolation,
+                reason: "Relay connection closed".data(using: .utf8)
+            )
+        }
+        socket = nil
         handshake = nil
         relaySession?.close()
         relaySession = nil
+        agentIdentitySPKI.resetBytes(in: 0..<agentIdentitySPKI.count)
+        urlSession?.invalidateAndCancel()
+        urlSession = nil
     }
 }
 
