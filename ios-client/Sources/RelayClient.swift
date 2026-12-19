@@ -51,19 +51,18 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
         components.path = "/v1/devices/\(deviceID)/relay"
         guard let relayURL = components.url else { throw CloudAPIError.invalidServer }
 
-        let request = URLRequest(
+        var request = URLRequest(
             url: relayURL,
             cachePolicy: .reloadIgnoringLocalCacheData,
             timeoutInterval: 30
         )
-        let authenticatedRequest = NSMutableURLRequest(request: request)
-        authenticatedRequest.setValue("Bearer \(cloudSession.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(cloudSession.token)", forHTTPHeaderField: "Authorization")
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         urlSession = session
-        let task = session.webSocketTask(with: authenticatedRequest as URLRequest)
+        let task = session.webSocketTask(with: request)
         socket = task
 
         let state = try MobileRelayHandshake.create(accountID: cloudSession.accountId, deviceID: deviceID)
@@ -71,7 +70,7 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
         onStatus("Ouverture du relais sécurisé...")
         task.resume()
         do {
-            try await task.send(.data(state.hello))
+            try await task.send(URLSessionWebSocketTask.Message.data(state.hello))
         } catch {
             fail(error)
             throw error
