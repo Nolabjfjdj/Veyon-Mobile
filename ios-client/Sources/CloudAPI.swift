@@ -149,6 +149,24 @@ final class CloudAPI {
         return PairingCode(code: code, expiresInSeconds: expires)
     }
 
+    func getDeviceIdentityKey(_ cloudSession: CloudSession, deviceId: String) async throws -> Data {
+        guard UUID(uuidString: deviceId)?.uuidString.lowercased() == deviceId else {
+            throw CloudAPIError.invalidResponse
+        }
+        let response = try await request(
+            path: "/v1/devices/\(deviceId)/identity-key",
+            method: "GET",
+            token: cloudSession.token
+        )
+        guard response["algorithm"] as? String == "ECDSA-P256-SHA256",
+              let encoded = response["publicKey"] as? String else {
+            throw CloudAPIError.invalidResponse
+        }
+        let key = try Self.decodeBase64URL(encoded)
+        guard key.count == 91 else { throw CloudAPIError.invalidResponse }
+        return key
+    }
+
     func revokeDevice(_ cloudSession: CloudSession, deviceId: String) async throws {
         guard UUID(uuidString: deviceId)?.uuidString.lowercased() == deviceId else {
             throw CloudAPIError.invalidResponse
