@@ -42,3 +42,11 @@ jobs:
 
       - name: Compile Android client
         run: gradle -p android-client assembleDebug testDebugUnitTest
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyon-mobile-android-debug
+          path: android-client/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
