@@ -137,4 +137,117 @@ private extension Data {
         }
         self = result
     }
+    func testSignedHandshakeAndMutualKeyConfirmation() throws {
+        let accountID: Int64 = 42
+        let deviceID = "a18d50ca-6b62-4d3e-9e3b-0c3f56a2f6d1"
+        let accountIdentity = P256.Signing.PrivateKey()
+        let agentIdentity = P256.Signing.PrivateKey()
+        let mobile = try MobileRelayHandshake.create(
+            accountID: accountID,
+            deviceID: deviceID,
+            identity: accountIdentity
+        )
+
+        let hello = mobile.hello
+        XCTAssertEqual(hello[0], 0x01)
+        XCTAssertEqual(hello[1], 0x01)
+        XCTAssertEqual(readUInt64(hello, 2), UInt64(accountID))
+        XCTAssertEqual(String(data: hello[10..<46], encoding: .ascii), deviceID)
+
+        let mobileNonce = Data(hello[62..<94])
+        let mobileSPKILength = Int(hello[94]) << 8 | Int(hello[95])
+        let mobileSPKI = Data(hello[96..<(96 + mobileSPKILength)])
+        let mobileSignatureLengthOffset = 96 + mobileSPKILength
+        let mobileSignatureLength = Int(hello[mobileSignatureLengthOffset]) << 8 |
+            Int(hello[mobileSignatureLengthOffset + 1])
+        let mobileSignature = try P256.Signing.ECDSASignature(
+            derRepresentation: hello.suffix(mobileSignatureLength)
+        )
+        let mobileSigned = Data("Veyon-Mobile/relay/v1/mobile-hello".utf8) +
+            hello.prefix(mobileSignatureLengthOffset)
+        XCTAssertTrue(accountIdentity.publicKey.isValidSignature(mobileSignature, for: mobileSigned))
+
+        let mobileEphemeral = try P256.KeyAgreement.PublicKey(derRepresentation: mobileSPKI)
+        let agentEphemeral = P256.KeyAgreement.PrivateKey()
+        let agentNonce = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let agentSPKI = p256SPKI(agentEphemeral.publicKey.x963Representation)
+        let agentIdentitySPKI = p256SPKI(agentIdentity.publicKey.x963Representation)
+
+        var responsePrefix = Data([0x02, 0x01])
+        responsePrefix.append(uint64Bytes(UInt64(accountID)))
+        responsePrefix.append(Data(deviceID.utf8))
+        responsePrefix.append(mobile.sessionID)
+        responsePrefix.append(mobileNonce)
+        responsePrefix.append(agentNonce)
+        responsePrefix.append(uint16Bytes(mobileSPKI.count))
+        responsePrefix.append(mobileSPKI)
+        responsePrefix.append(uint16Bytes(agentSPKI.count))
+        responsePrefix.append(agentSPKI)
+
+        let agentSigned = Data("Veyon-Mobile/relay/v1/agent-response".utf8) +
+            hello + responsePrefix
+        let agentSignature = try agentIdentity.signature(for: agentSigned).derRepresentation
+        let response = responsePrefix + uint16Bytes(agentSignature.count) + agentSignature
+
+        let established = try mobile.complete(
+            agentResponse: response,
+            agentIdentitySPKI: agentIdentitySPKI
+        )
+        let sharedSecret = try agentEphemeral.sharedSecretFromKeyAgreement(with: mobileEphemeral)
+        let secretBytes = sharedSecret.withUnsafeBytes { Data($0) }
+        let transcriptHash = Data(SHA256.hash(data: hello + response))
+        let material = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: secretBytes),
+            salt: transcriptHash,
+            info: Data("Veyon-Mobile/relay/v1 key schedule".utf8),
+            outputByteCount: 72
+        )
+        let agentMaterial = material.withUnsafeBytes { Data($0) }
+        let agentCodec = SecureRelayFrameCodec(
+            sessionID: mobile.sessionID,
+            sendKey: agentMaterial.subdata(in: 36..<68),
+            sendNoncePrefix: agentMaterial.subdata(in: 68..<72),
+            receiveKey: agentMaterial.subdata(in: 0..<32),
+            receiveNoncePrefix: agentMaterial.subdata(in: 32..<36)
+        )
+
+        let mobileConfirmation = try established.makeKeyConfirmation()
+        let decodedMobileConfirmation = try agentCodec.decrypt(mobileConfirmation)
+        XCTAssertEqual(decodedMobileConfirmation.type, 0x03)
+        XCTAssertEqual(decodedMobileConfirmation.payload.first, 0x01)
+        XCTAssertEqual(Data(decodedMobileConfirmation.payload.dropFirst()), transcriptHash)
+
+        let agentConfirmation = try agentCodec.encrypt(
+            type: 0x03,
+            plaintext: Data([0x02]) + transcriptHash
+        )
+        try established.verifyAgentConfirmation(agentConfirmation)
+        XCTAssertTrue(established.authenticated)
+
+        established.close()
+        agentCodec.close()
+    }
+
+    private func readUInt64(_ data: Data, _ offset: Int) -> UInt64 {
+        data[offset..<(offset + 8)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+    }
+
+    private func uint16Bytes(_ value: Int) -> Data {
+        Data([UInt8((value >> 8) & 0xff), UInt8(value & 0xff)])
+    }
+
+    private func uint64Bytes(_ value: UInt64) -> Data {
+        var big = value.bigEndian
+        return withUnsafeBytes(of: &big) { Data($0) }
+    }
+
+    private func p256SPKI(_ point: Data) -> Data {
+        Data([
+            0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86,
+            0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+            0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
+            0x03, 0x42, 0x00
+        ]) + point
+    }
+
 }
