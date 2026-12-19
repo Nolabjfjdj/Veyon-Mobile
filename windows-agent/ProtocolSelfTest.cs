@@ -11,6 +11,7 @@ internal static class ProtocolSelfTest
         {
             TestPersistentAgentIdentity();
             TestAuthenticatedHandshake();
+            TestCrossPlatformFrameVector();
             using var clientEphemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             using var agentEphemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             var clientPublic = clientEphemeral.ExportSubjectPublicKeyInfo();
@@ -107,6 +108,41 @@ internal static class ProtocolSelfTest
         }
     }
 
+    private static void TestCrossPlatformFrameVector()
+    {
+        var sessionId = Enumerable.Range(0, 16).Select(value => (byte)value).ToArray();
+        var key = Enumerable.Repeat((byte)0x11, 32).ToArray();
+        var sendPrefix = new byte[] { 1, 2, 3, 4 };
+        var receivePrefix = new byte[] { 5, 6, 7, 8 };
+        var payload = Encoding.UTF8.GetBytes("Veyon Mobile relay test");
+        var expected = Convert.FromHexString(
+            "0110000102030405060708090a0b0c0d0e0f00000000000000001ac8e63fadcdf8b72a63071dc7e8efd78a2bb4d61ff75ec574514eebad8619b96d7a7ef34555f5");
+
+        try
+        {
+            using var sender = new SecureFrameCodec(
+                sessionId, key, sendPrefix, key, receivePrefix);
+            var actual = sender.Encrypt(0x10, payload);
+            if (!CryptographicOperations.FixedTimeEquals(actual, expected))
+                throw new CryptographicException("Windows frame does not match the shared iOS interoperability vector.");
+
+            using var receiver = new SecureFrameCodec(
+                sessionId, key, receivePrefix, key, sendPrefix);
+            var decoded = receiver.Decrypt(expected);
+            AssertFrame(decoded, 0x10, 0, payload);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(sessionId);
+            CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(sendPrefix);
+            CryptographicOperations.ZeroMemory(receivePrefix);
+            CryptographicOperations.ZeroMemory(payload);
+            CryptographicOperations.ZeroMemory(expected);
+        }
+
+        Console.WriteLine("PASS: shared iOS/Windows AES-256-GCM frame vector");
+    }
 
     private static void TestAuthenticatedHandshake()
     {
