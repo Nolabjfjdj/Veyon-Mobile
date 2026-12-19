@@ -22,9 +22,10 @@ internal class RelayClient(
     private val sessionToken: String,
     private val accountId: Long,
     private val deviceId: String,
-    private val agentIdentitySpki: ByteArray,
+    agentIdentitySpki: ByteArray,
     private val listener: RelayListener
 ) : AutoCloseable {
+    private val agentIdentitySpki = agentIdentitySpki.copyOf()
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -168,6 +169,7 @@ internal class RelayClient(
         socket?.close(1000, "Client closed")
         socket = null
         cleanup()
+        agentIdentitySpki.fill(0)
         httpClient.dispatcher.cancelAll()
         httpClient.connectionPool.evictAll()
     }
