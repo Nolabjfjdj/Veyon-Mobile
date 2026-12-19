@@ -127,14 +127,23 @@ final class MobileRelayHandshake {
     }
 
     static func create(accountID: Int64, deviceID: String) throws -> MobileRelayHandshake {
+        guard let identityData = try SecureStore.shared.read("account-identity-v1") else {
+            throw RelayProtocolError.invalidKey
+        }
+        let identity = try P256.Signing.PrivateKey(rawRepresentation: identityData)
+        return try create(accountID: accountID, deviceID: deviceID, identity: identity)
+    }
+
+    static func create(
+        accountID: Int64,
+        deviceID: String,
+        identity: P256.Signing.PrivateKey
+    ) throws -> MobileRelayHandshake {
         guard accountID > 0,
               UUID(uuidString: deviceID)?.uuidString.lowercased() == deviceID else {
             throw RelayProtocolError.invalidHandshake
         }
 
-        let identityData = try SecureStore.shared.read("account-identity-v1")
-        guard let identityData else { throw RelayProtocolError.invalidKey }
-        let identity = try P256.Signing.PrivateKey(rawRepresentation: identityData)
         let ephemeral = P256.KeyAgreement.PrivateKey()
         let ephemeralSPKI = RelayBytes.p256SPKI(ephemeral.publicKey.x963Representation)
         guard ephemeralSPKI.count <= 512 else { throw RelayProtocolError.invalidKey }
