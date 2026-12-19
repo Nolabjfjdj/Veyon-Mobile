@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var cloudSession: CloudSession?
     @State private var devices: [CloudDevice] = []
     @State private var pairingCode: PairingCode?
+    @State private var relayClient: IOSRelayClient?
     @State private var status = "Entre l'adresse HTTPS du Worker Cloudflare pour commencer."
     @State private var busy = false
 
@@ -69,8 +70,17 @@ struct ContentView: View {
                             Text("Valable \(pairingCode.expiresInSeconds / 60) minute(s).")
                                 .foregroundStyle(.secondary)
                         }
+                        if relayClient != nil {
+                            Button("Fermer la connexion au PC", role: .destructive) {
+                                relayClient?.close()
+                                relayClient = nil
+                                status = "Connexion relais fermée."
+                            }
+                        }
                         Button("Se déconnecter", role: .destructive) {
                             run { api in
+                                relayClient?.close()
+                                relayClient = nil
                                 try await api.logout(cloudSession)
                                 self.cloudSession = nil
                                 devices = []
@@ -86,14 +96,49 @@ struct ContentView: View {
                             Text("Aucun PC associé.").foregroundStyle(.secondary)
                         } else {
                             ForEach(devices) { device in
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: 6) {
                                     Text(device.name).font(.headline)
                                     Text(device.id)
                                         .font(.caption.monospaced())
                                         .foregroundStyle(.secondary)
                                     Text(device.lastSeenAt.map { "Dernière activité : \($0)" } ?? "Jamais connecté")
                                         .font(.caption)
+                                    Button("Établir une connexion sécurisée") {
+                                        run { api in
+                                            guard let workerURL = URL(string: server) else {
+                                                throw CloudAPIError.invalidServer
+                                            }
+                                            let identityKey = try await api.getDeviceIdentityKey(
+                                                cloudSession,
+                                                deviceId: device.id
+                                            )
+                                            let client = try IOSRelayClient(
+                                                workerURL: workerURL,
+                                                cloudSession: cloudSession,
+                                                deviceID: device.id,
+                                                agentIdentitySPKI: identityKey,
+                                                onStatus: { message in
+                                                    Task { @MainActor in status = message }
+                                                },
+                                                onAuthenticated: {
+                                                    Task { @MainActor in
+                                                        status = "Relais sécurisé authentifié. Les commandes à distance ne sont pas encore implémentées."
+                                                    }
+                                                },
+                                                onFailure: { message in
+                                                    Task { @MainActor in
+                                                        status = "Échec du relais : \(message)"
+                                                        relayClient = nil
+                                                    }
+                                                }
+                                            )
+                                            relayClient = client
+                                            try await client.connect()
+                                        }
+                                    }
+                                    .disabled(busy || relayClient != nil)
                                 }
+                                .padding(.vertical, 4)
                             }
                         }
                     }
