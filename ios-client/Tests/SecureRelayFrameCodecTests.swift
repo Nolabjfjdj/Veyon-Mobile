@@ -161,7 +161,7 @@ private extension Data {
         let mobileSignatureLength = Int(hello[mobileSignatureLengthOffset]) << 8 |
             Int(hello[mobileSignatureLengthOffset + 1])
         let mobileSignature = try P256.Signing.ECDSASignature(
-            derRepresentation: hello.suffix(mobileSignatureLength)
+            derRepresentation: Data(hello.suffix(mobileSignatureLength))
         )
         let mobileSigned = Data("Veyon-Mobile/relay/v1/mobile-hello".utf8) +
             hello.prefix(mobileSignatureLengthOffset)
