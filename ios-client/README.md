@@ -10,17 +10,19 @@ Native SwiftUI iOS application. Minimum supported version: iOS 16.
 - P-256 account identity key stored in the iOS Keychain.
 - Account public identity key registration using the same P-256 SPKI format as the Android and Windows implementations.
 - Cloud session token stored in the iOS Keychain.
-- Device listing, pairing-code creation, and logout.
+- Device listing, pairing-code creation, device identity-key retrieval, and logout.
+- Signed P-256 relay handshake matching the Windows and Android wire format.
+- Transcript-bound HKDF-SHA-256 and mutual encrypted key confirmation.
+- Session-bound AES-256-GCM frame codec with sequence and replay checks.
+- Authenticated URLSession WebSocket relay client.
 
 ## Not implemented yet
 
-- Signed relay handshake and encrypted frame codec.
-- Live relay connection.
-- Device identity-key retrieval and verification.
+- Live end-to-end testing against a deployed Cloudflare Worker and a running Windows agent.
 - Screen viewing, remote input, session management, app launching, file transfer, and power controls.
 - Live integration testing against a deployed Cloudflare Worker and Windows agent.
 
-The iOS client must follow the versioned protocol in windows-agent/PROTOCOL.md byte-for-byte. The existing Veyon Master desktop and Windows Veyon service remain unchanged.
+The iOS client follows the versioned protocol in windows-agent/PROTOCOL.md. A relay connection can currently authenticate cryptographically, but no remote-control application messages are implemented or accepted. The existing Veyon Master desktop and Windows Veyon service remain unchanged. The existing Veyon Master desktop and Windows Veyon service remain unchanged.
 
 ## Build
 
