@@ -36,3 +36,12 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: site.veyon.mobile.tests
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
+schemes:
+  VeyonMobile:
+    build:
+      targets:
+        VeyonMobile: all
+    test:
+      targets:
+        - VeyonMobileTests
+      config: Debug
