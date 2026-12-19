@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 enum RelayProtocolError: LocalizedError {
     case invalidHandshake
@@ -83,7 +84,7 @@ private enum RelayBytes {
         let prefix = Data([
             0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86,
             0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
-            0x86, 0xce, 0x3d, 0x03, 0x01, 0x07,
+            0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
             0x03, 0x42, 0x00, 0x04
         ])
         guard data.count == 91, data.prefix(prefix.count) == prefix else {
@@ -134,7 +135,7 @@ final class MobileRelayHandshake {
         let identityData = try SecureStore.shared.read("account-identity-v1")
         guard let identityData else { throw RelayProtocolError.invalidKey }
         let identity = try P256.Signing.PrivateKey(rawRepresentation: identityData)
-        var ephemeral = P256.KeyAgreement.PrivateKey()
+        let ephemeral = P256.KeyAgreement.PrivateKey()
         let ephemeralSPKI = RelayBytes.p256SPKI(ephemeral.publicKey.x963Representation)
         guard ephemeralSPKI.count <= 512 else { throw RelayProtocolError.invalidKey }
 
@@ -233,7 +234,7 @@ final class MobileRelayHandshake {
         try RelayBytes.validateP256SPKI(agentEphemeralSPKI)
 
         let agentIdentity = try P256.Signing.PublicKey(derRepresentation: agentIdentitySPKI)
-        let signature = try P256.Signing.ECDS又ASignature(derRepresentation: agentResponse.subdata(in: offset..<agentResponse.count))
+        let signature = try P256.Signing.ECDSASignature(derRepresentation: agentResponse.subdata(in: offset..<agentResponse.count))
         let signed = RelayBytes.join(
             Data("Veyon-Mobile/relay/v1/agent-response".utf8),
             hello,
@@ -339,7 +340,7 @@ final class SecureRelayFrameCodec {
             plaintext,
             using: SymmetricKey(data: sendKey),
             nonce: nonce,
-            authenticating: sessionID + header
+            authenticating: sessionID + Data(header)
         )
         sendSequence += 1
         return header + sealed.ciphertext + sealed.tag
@@ -361,7 +362,7 @@ final class SecureRelayFrameCodec {
         let sealed = try AES.GCM.SealedBox(
             nonce: nonce,
             ciphertext: frame.subdata(in: 26..<(frame.count - 16)),
-            tag: frame.suffix(16)
+            tag: Data(frame.suffix(16))
         )
         let plaintext = try AES.GCM.open(
             sealed,
