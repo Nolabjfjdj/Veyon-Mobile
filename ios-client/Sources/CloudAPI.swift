@@ -162,8 +162,9 @@ final class CloudAPI {
               let encoded = response["publicKey"] as? String else {
             throw CloudAPIError.invalidResponse
         }
-        let key = try Self.decodeBase64URL(encoded)
-        guard key.count == 91 else { throw CloudAPIError.invalidResponse }
+        guard let key = Self.decodeBase64URL(encoded), key.count == 91 else {
+            throw CloudAPIError.invalidResponse
+        }
         return key
     }
 
