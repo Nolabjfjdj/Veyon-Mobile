@@ -238,7 +238,7 @@ final class MobileRelayHandshake {
         let signed = RelayBytes.join(
             Data("Veyon-Mobile/relay/v1/agent-response".utf8),
             hello,
-            agentResponse.prefix(signaturePrefixLength)
+            Data(agentResponse.prefix(signaturePrefixLength))
         )
         guard agentIdentity.isValidSignature(signature, for: signed) else {
             throw RelayProtocolError.invalidSignature
