@@ -27,6 +27,36 @@ final class SecureRelayFrameCodecTests: XCTestCase {
         return (mobile, agent)
     }
 
+    func testWindowsCompatibleKnownFrameVector() throws {
+        let codec = SecureRelayFrameCodec(
+            sessionID: sessionID,
+            sendKey: mobileToAgentKey,
+            sendNoncePrefix: mobileNoncePrefix,
+            receiveKey: agentToMobileKey,
+            receiveNoncePrefix: agentNoncePrefix
+        )
+        let expected = try XCTUnwrap(Data(
+            hexString: "0110000102030405060708090a0b0c0d0e0f00000000000000001ac8e63fadcdf8b72a63071dc7e8efd78a2bb4d61ff75ec574514eebad8619b96d7a7ef34555f5"
+        ))
+        let actual = try codec.encrypt(
+            type: 0x10,
+            plaintext: Data("Veyon Mobile relay test".utf8)
+        )
+        XCTAssertEqual(actual, expected)
+
+        let receiver = SecureRelayFrameCodec(
+            sessionID: sessionID,
+            sendKey: agentToMobileKey,
+            sendNoncePrefix: agentNoncePrefix,
+            receiveKey: mobileToAgentKey,
+            receiveNoncePrefix: mobileNoncePrefix
+        )
+        let decoded = try receiver.decrypt(expected)
+        XCTAssertEqual(decoded.type, 0x10)
+        XCTAssertEqual(decoded.sequence, 0)
+        XCTAssertEqual(decoded.payload, Data("Veyon Mobile relay test".utf8))
+    }
+
     func testEncryptedFrameRoundTrip() throws {
         let (mobile, agent) = makeCodecs()
         let payload = Data("Veyon Mobile relay test".utf8)
@@ -91,5 +121,20 @@ final class SecureRelayFrameCodecTests: XCTestCase {
         let frame = try agent.encrypt(type: 0x10, plaintext: Data([2]))
         agent.close()
         XCTAssertThrowsError(try agent.decrypt(frame))
+    }
+}
+
+private extension Data {
+    init?(hexString: String) {
+        guard hexString.count.isMultiple(of: 2) else { return nil }
+        var result = Data()
+        var index = hexString.startIndex
+        while index < hexString.endIndex {
+            let next = hexString.index(index, offsetBy: 2)
+            guard let byte = UInt8(hexString[index..<next], radix: 16) else { return nil }
+            result.append(byte)
+            index = next
+        }
+        self = result
     }
 }
