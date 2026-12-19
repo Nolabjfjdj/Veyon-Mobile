@@ -1,0 +1,26 @@
+name: iOS Client Checks
+
+on:
+  push:
+    paths:
+      - "ios-client/**"
+      - ".github/workflows/ios-client-check.yml"
+  pull_request:
+    paths:
+      - "ios-client/**"
+      - ".github/workflows/ios-client-check.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: ios-client
+        run: xcodegen generate
+      - name: Build iOS Simulator app
+        working-directory: ios-client
+        run: xcodebuild -project VeyonMobile.xcodeproj -scheme VeyonMobile -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
