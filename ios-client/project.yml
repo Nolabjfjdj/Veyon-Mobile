@@ -24,3 +24,15 @@ targets:
         INFOPLIST_KEY_LSRequiresIPhoneOS: YES
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
+  VeyonMobileTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: VeyonMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: site.veyon.mobile.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
