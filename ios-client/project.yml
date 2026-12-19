@@ -1,0 +1,26 @@
+name: VeyonMobile
+options:
+  bundleIdPrefix: site.veyon
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  VeyonMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    info:
+      path: Supporting/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: site.veyon.mobile
+        PRODUCT_NAME: Veyon Mobile
+        INFOPLIST_KEY_CFBundleDisplayName: Veyon Mobile
+        INFOPLIST_KEY_LSRequiresIPhoneOS: YES
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
