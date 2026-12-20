@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import VeyonMobile
 
@@ -238,7 +239,7 @@ private extension Data {
 
     private func uint64Bytes(_ value: UInt64) -> Data {
         var big = value.bigEndian
-        return withUnsafeBytes(of: &big) { Data($0) }
+        return Swift.withUnsafeBytes(of: &big) { Data($0) }
     }
 
     private func p256SPKI(_ point: Data) -> Data {
