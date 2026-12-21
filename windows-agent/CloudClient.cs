@@ -143,6 +143,11 @@ internal static class CloudClient
                         var expiry = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(30);
                         foreach (var staleKey in sessionLastActivity.Where(pair => pair.Value < expiry).Select(pair => pair.Key).ToArray())
                         {
+                            if (captureTasks.Remove(staleKey, out var staleCapture))
+                            {
+                                staleCapture.Cancel();
+                                staleCapture.Dispose();
+                            }
                             sessions[staleKey].Dispose();
                             sessions.Remove(staleKey);
                             sessionLastActivity.Remove(staleKey);
