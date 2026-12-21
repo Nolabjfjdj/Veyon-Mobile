@@ -85,9 +85,9 @@ internal sealed class InteractiveDesktopProcess : IDisposable
                 Size = Marshal.SizeOf<StartupInfo>(),
                 Flags = StartfUseStdHandles,
                 Desktop = "winsta0\\default",
-                StandardInput = GetStdHandle(-10),
+                StandardInput = IntPtr.Zero,
                 StandardOutput = write,
-                StandardError = write
+                StandardError = IntPtr.Zero
             };
 
             if (!CreateProcessAsUser(token, executable, commandLine, IntPtr.Zero, IntPtr.Zero,
