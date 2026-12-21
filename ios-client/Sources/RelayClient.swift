@@ -152,8 +152,10 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
             }
             if !established.authenticated {
                 try established.verifyAgentConfirmation(frame)
+                let startCapture = try established.codec.encrypt(type: 0x10, plaintext: Data([0x01]))
+                try await socket.send(.data(startCapture))
                 onAuthenticated()
-                onStatus("Connexion sécurisée. En attente de l'écran du PC...")
+                onStatus("Connexion sécurisée. Demande de capture envoyée au PC...")
             } else {
                 let decoded = try established.codec.decrypt(frame)
                 guard decoded.type == 0x12 else {
