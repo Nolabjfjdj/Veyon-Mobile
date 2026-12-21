@@ -12,6 +12,7 @@ internal static class ProtocolSelfTest
             TestPersistentAgentIdentity();
             TestAuthenticatedHandshake();
             TestCrossPlatformFrameVector();
+            TestScreenFramePayload();
             using var clientEphemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             using var agentEphemeral = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             var clientPublic = clientEphemeral.ExportSubjectPublicKeyInfo();
@@ -142,6 +143,31 @@ internal static class ProtocolSelfTest
         }
 
         Console.WriteLine("PASS: shared iOS/Windows AES-256-GCM frame vector");
+    }
+
+    private static void TestScreenFramePayload()
+    {
+        var jpeg = new byte[] { 0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9 };
+        var payload = ScreenFramePayload.Encode(1920, 1080, jpeg);
+        try
+        {
+            var parsed = ScreenFramePayload.Parse(payload);
+            if (parsed.Width != 1920 || parsed.Height != 1080 ||
+                !CryptographicOperations.FixedTimeEquals(parsed.Jpeg, jpeg))
+                throw new CryptographicException("Screen frame payload did not round-trip.");
+
+            ExpectFailure<InvalidDataException>(() => ScreenFramePayload.Encode(9000, 9000, jpeg));
+            var invalidJpeg = new byte[] { 0, 1, 2, 3 };
+            ExpectFailure<InvalidDataException>(() => ScreenFramePayload.Encode(100, 100, invalidJpeg));
+            CryptographicOperations.ZeroMemory(parsed.Jpeg);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(jpeg);
+            CryptographicOperations.ZeroMemory(payload);
+        }
+
+        Console.WriteLine("PASS: screen-frame dimensions and JPEG payload validation");
     }
 
     private static void TestAuthenticatedHandshake()
