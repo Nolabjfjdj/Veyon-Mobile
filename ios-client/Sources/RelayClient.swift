@@ -7,6 +7,7 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
     private var agentIdentitySPKI: Data
     private let onStatus: (String) -> Void
     private let onAuthenticated: () -> Void
+    private let onScreenFrame: (RelayScreenFrame) -> Void
     private let onFailure: (String) -> Void
     private var urlSession: URLSession?
     private var socket: URLSessionWebSocketTask?
@@ -22,6 +23,7 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
         agentIdentitySPKI: Data,
         onStatus: @escaping (String) -> Void,
         onAuthenticated: @escaping () -> Void,
+        onScreenFrame: @escaping (RelayScreenFrame) -> Void,
         onFailure: @escaping (String) -> Void
     ) throws {
         guard workerURL.scheme?.lowercased() == "https",
@@ -37,6 +39,7 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
         self.agentIdentitySPKI = agentIdentitySPKI
         self.onStatus = onStatus
         self.onAuthenticated = onAuthenticated
+        self.onScreenFrame = onScreenFrame
         self.onFailure = onFailure
         super.init()
     }
@@ -150,6 +153,14 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
             if !established.authenticated {
                 try established.verifyAgentConfirmation(frame)
                 onAuthenticated()
+                onStatus("Connexion sécurisée. En attente de l'écran du PC...")
+            } else {
+                let decoded = try established.codec.decrypt(frame)
+                guard decoded.type == 0x10 else {
+                    throw RelayProtocolError.invalidFrame
+                }
+                let screenFrame = try RelayScreenFrame(payload: decoded.payload)
+                onScreenFrame(screenFrame)
             }
         default:
             return
