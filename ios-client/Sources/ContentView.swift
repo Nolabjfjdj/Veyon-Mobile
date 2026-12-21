@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @State private var server = ""
@@ -8,6 +9,7 @@ struct ContentView: View {
     @State private var devices: [CloudDevice] = []
     @State private var pairingCode: PairingCode?
     @State private var relayClient: IOSRelayClient?
+    @State private var screenFrame: RelayScreenFrame?
     @State private var status = "Entre l'adresse HTTPS du Worker Cloudflare pour commencer."
     @State private var busy = false
 
@@ -74,6 +76,7 @@ struct ContentView: View {
                             Button("Fermer la connexion au PC", role: .destructive) {
                                 relayClient?.close()
                                 relayClient = nil
+                                screenFrame = nil
                                 status = "Connexion relais fermée."
                             }
                         }
@@ -81,12 +84,30 @@ struct ContentView: View {
                             run { api in
                                 relayClient?.close()
                                 relayClient = nil
+                                screenFrame = nil
                                 try await api.logout(cloudSession)
                                 self.cloudSession = nil
                                 devices = []
                                 pairingCode = nil
                                 try SecureStore.shared.delete("cloud-session-v1")
                                 status = "Déconnecté."
+                            }
+                        }
+                    }
+
+                    if relayClient != nil {
+                        Section("Écran du PC") {
+                            if let screenFrame, let image = UIImage(data: screenFrame.jpegData) {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: .infinity)
+                                Text("\(screenFrame.width) × \(screenFrame.height)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("En attente d'une image sécurisée envoyée par l'agent Windows.")
+                                    .foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -122,17 +143,22 @@ struct ContentView: View {
                                                 },
                                                 onAuthenticated: {
                                                     Task { @MainActor in
-                                                        status = "Relais sécurisé authentifié. Les commandes à distance ne sont pas encore implémentées."
+                                                        status = "Relais sécurisé authentifié."
                                                     }
+                                                },
+                                                onScreenFrame: { frame in
+                                                    Task { @MainActor in screenFrame = frame }
                                                 },
                                                 onFailure: { message in
                                                     Task { @MainActor in
                                                         status = "Échec du relais : \(message)"
                                                         relayClient = nil
+                                                        screenFrame = nil
                                                     }
                                                 }
                                             )
                                             relayClient = client
+                                            screenFrame = nil
                                             try await client.connect()
                                         }
                                     }
