@@ -61,10 +61,8 @@ final class SecureRelayFrameCodecTests: XCTestCase {
     func testEncryptedFrameRoundTrip() throws {
         let (mobile, agent) = makeCodecs()
         let payload = Data("Veyon Mobile relay test".utf8)
-
         let frame = try mobile.encrypt(type: 0x10, plaintext: payload)
         let decoded = try agent.decrypt(frame)
-
         XCTAssertEqual(decoded.type, 0x10)
         XCTAssertEqual(decoded.sequence, 0)
         XCTAssertEqual(decoded.payload, payload)
@@ -73,7 +71,6 @@ final class SecureRelayFrameCodecTests: XCTestCase {
     func testReplayIsRejected() throws {
         let (mobile, agent) = makeCodecs()
         let frame = try mobile.encrypt(type: 0x10, plaintext: Data([1, 2, 3]))
-
         _ = try agent.decrypt(frame)
         XCTAssertThrowsError(try agent.decrypt(frame)) { error in
             guard let protocolError = error as? RelayProtocolError else {
@@ -89,7 +86,6 @@ final class SecureRelayFrameCodecTests: XCTestCase {
         let original = try mobile.encrypt(type: 0x10, plaintext: Data([1, 2, 3]))
         var tampered = original
         tampered[tampered.count - 1] ^= 0x80
-
         XCTAssertThrowsError(try agent.decrypt(tampered))
         XCTAssertEqual(try agent.decrypt(original).payload, Data([1, 2, 3]))
     }
@@ -109,7 +105,6 @@ final class SecureRelayFrameCodecTests: XCTestCase {
             receiveKey: mobileToAgentKey,
             receiveNoncePrefix: mobileNoncePrefix
         )
-
         let frame = try mobile.encrypt(type: 0x10, plaintext: Data([9]))
         XCTAssertThrowsError(try otherAgent.decrypt(frame))
     }
@@ -118,26 +113,11 @@ final class SecureRelayFrameCodecTests: XCTestCase {
         let (mobile, agent) = makeCodecs()
         mobile.close()
         XCTAssertThrowsError(try mobile.encrypt(type: 0x10, plaintext: Data([1])))
-
         let frame = try agent.encrypt(type: 0x10, plaintext: Data([2]))
         agent.close()
         XCTAssertThrowsError(try agent.decrypt(frame))
     }
-}
 
-private extension Data {
-    init?(hexString: String) {
-        guard hexString.count.isMultiple(of: 2) else { return nil }
-        var result = Data()
-        var index = hexString.startIndex
-        while index < hexString.endIndex {
-            let next = hexString.index(index, offsetBy: 2)
-            guard let byte = UInt8(hexString[index..<next], radix: 16) else { return nil }
-            result.append(byte)
-            index = next
-        }
-        self = result
-    }
     func testSignedHandshakeAndMutualKeyConfirmation() throws {
         let accountID: Int64 = 42
         let deviceID = "a18d50ca-6b62-4d3e-9e3b-0c3f56a2f6d1"
@@ -250,5 +230,19 @@ private extension Data {
             0x03, 0x42, 0x00
         ]) + point
     }
+}
 
+private extension Data {
+    init?(hexString: String) {
+        guard hexString.count.isMultiple(of: 2) else { return nil }
+        var result = Data()
+        var index = hexString.startIndex
+        while index < hexString.endIndex {
+            let next = hexString.index(index, offsetBy: 2)
+            guard let byte = UInt8(hexString[index..<next], radix: 16) else { return nil }
+            result.append(byte)
+            index = next
+        }
+        self = result
+    }
 }
