@@ -11,7 +11,9 @@ This is a separate Windows service. It does not replace, patch, or reconfigure V
 - Runs as a Windows service, sends an authenticated heartbeat every 15 minutes, and opens an outbound-only TLS WebSocket to the Cloudflare relay.
 - Performs the signed P-256 relay handshake and encrypted key confirmation with mobile clients.
 - Maintains up to four independent encrypted relay sessions.
-- Includes a Windows desktop capture host that can capture the interactive desktop and emit validated JPEG screen-frame payloads.
+- Launches a separate capture process in the active interactive console session using the session user's Windows token.
+- Connects the helper to the service through an inherited anonymous pipe, without opening a listening port.
+- Starts and stops per-mobile screen streams through encrypted relay control messages and sends validated JPEG frames.
 - Does not listen on an inbound TCP port.
 - Does not send Windows account credentials.
 
@@ -45,7 +47,7 @@ The `desktop-host` command must be launched inside the logged-in interactive Win
 
 It writes a binary stream to standard output. Each record consists of a 4-byte unsigned big-endian payload length followed by a screen-frame payload. The payload contains 2-byte big-endian width, 2-byte big-endian height, and JPEG bytes. Capture is limited to 1280x720 before adaptive downscaling and JPEG quality reduction so each encrypted frame can fit the current relay frame limit. Press Ctrl+C to stop.
 
-This is currently a capture prototype, not a live relay feature. The Windows service runs as LocalSystem in session 0 and does not yet launch or supervise this helper in the active user's session. The helper output is not yet connected to the encrypted relay, and the iOS app therefore cannot receive a live desktop image yet. Do not run this command with the service or assume it captures the signed-in desktop when launched in session 0.
+The service launches this helper automatically when an authenticated iOS client requests screen capture. It uses the active console session token and the interactive desktop "winsta0\\default"; it does not attempt to capture the secure logon desktop. The helper output is passed to the service through an inherited anonymous pipe and is encrypted per mobile session before being sent over the outbound WebSocket. The standalone command remains useful for local diagnostics only.
 
 ## Pairing and installation
 
@@ -70,6 +72,6 @@ Enrollment must be performed from an elevated terminal so the configuration can 
 
 The token is protected by DPAPI machine scope and the configuration file is ACL-restricted to SYSTEM and Administrators. A local administrator can still access machine-protected data; this is a Windows machine credential, not protection against a compromised administrator.
 
-The Cloudflare relay forwards opaque encrypted frames. The mobile and Windows implementations perform a signed handshake and derive session keys before exchanging encrypted frames. The current desktop capture prototype does not send frames through that relay yet. Remote mouse and keyboard input, session management, app launching, file transfer, and power controls are not implemented.
+The Cloudflare relay forwards opaque encrypted frames. The mobile and Windows implementations perform a signed handshake and derive session keys before exchanging encrypted frames. Screen streaming is implemented as an initial prototype but has not yet been tested on a real Windows desktop with a deployed Worker and iPhone. Remote mouse and keyboard input, session management, app launching, file transfer, and power controls are not implemented.
 
-Do not install this on the test PC yet. The Cloudflare Worker is not deployed, and the interactive-session helper is not yet supervised by the Windows service.
+Do not install this on the test PC yet. The Cloudflare Worker is not deployed, and live session behavior has not been verified on the target Windows PC.
