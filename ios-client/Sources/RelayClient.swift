@@ -156,7 +156,7 @@ final class IOSRelayClient: NSObject, URLSessionWebSocketDelegate {
                 onStatus("Connexion sécurisée. En attente de l'écran du PC...")
             } else {
                 let decoded = try established.codec.decrypt(frame)
-                guard decoded.type == 0x10 else {
+                guard decoded.type == 0x12 else {
                     throw RelayProtocolError.invalidFrame
                 }
                 let screenFrame = try RelayScreenFrame(payload: decoded.payload)
