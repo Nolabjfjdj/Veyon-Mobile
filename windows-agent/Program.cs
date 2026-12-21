@@ -23,6 +23,8 @@ internal static class Program
                     return await EnrollAsync(args[1..]);
                 case "protocol-self-test":
                     return ProtocolSelfTest.Run();
+                case "desktop-host":
+                    return await RunDesktopHostAsync();
                 case "install":
                     AgentConfigStore.Load();
                     var executable = Environment.ProcessPath
@@ -51,6 +53,25 @@ internal static class Program
         {
             Console.Error.WriteLine(exception.Message);
             return 1;
+        }
+    }
+
+    private static async Task<int> RunDesktopHostAsync()
+    {
+        using var cancellation = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            cancellation.Cancel();
+        };
+
+        try
+        {
+            return await DesktopCaptureHost.RunAsync(cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return 0;
         }
     }
 
@@ -128,6 +149,7 @@ internal static class Program
         Console.WriteLine("Veyon-Mobile Windows Agent");
         Console.WriteLine("  enroll --server https://worker.example.workers.dev --code 12345678 --name \"Salle 01\"");
         Console.WriteLine("  protocol-self-test");
+        Console.WriteLine("  desktop-host (à lancer dans la session Windows interactive)");
         Console.WriteLine("  install");
         Console.WriteLine("  uninstall");
         Console.WriteLine("  run");
