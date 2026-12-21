@@ -209,6 +209,25 @@ final class SecureRelayFrameCodecTests: XCTestCase {
         agentCodec.close()
     }
 
+    func testScreenFramePayloadIsValidated() throws {
+        let jpeg = Data([0xff, 0xd8, 0x01, 0x02, 0xff, 0xd9])
+        let payload = Data([0x07, 0x80, 0x04, 0x38]) + jpeg
+        let frame = try RelayScreenFrame(payload: payload)
+        XCTAssertEqual(frame.width, 1920)
+        XCTAssertEqual(frame.height, 1080)
+        XCTAssertEqual(frame.jpegData, jpeg)
+    }
+
+    func testScreenFrameRejectsInvalidDimensions() {
+        let payload = Data([0xff, 0xff, 0xff, 0xff, 0xff, 0xd8, 0xff, 0xd9])
+        XCTAssertThrowsError(try RelayScreenFrame(payload: payload))
+    }
+
+    func testScreenFrameRejectsInvalidJPEGMarkers() {
+        let payload = Data([0x00, 0x10, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00])
+        XCTAssertThrowsError(try RelayScreenFrame(payload: payload))
+    }
+
     private func readUInt64(_ data: Data, _ offset: Int) -> UInt64 {
         data[offset..<(offset + 8)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
     }
