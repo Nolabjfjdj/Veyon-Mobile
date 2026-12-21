@@ -15,14 +15,16 @@ Native SwiftUI iOS application. Minimum supported version: iOS 16.
 - Transcript-bound HKDF-SHA-256 and mutual encrypted key confirmation.
 - Session-bound AES-256-GCM frame codec with sequence and replay checks.
 - Authenticated URLSession WebSocket relay client.
+- Validated receiver for encrypted JPEG screen frames and SwiftUI display.
 
 ## Not implemented yet
 
+- Windows desktop capture and screen-frame transmission (not implemented yet).
 - Live end-to-end testing against a deployed Cloudflare Worker and a running Windows agent.
 - Screen viewing, remote input, session management, app launching, file transfer, and power controls.
 - Live integration testing against a deployed Cloudflare Worker and Windows agent.
 
-The iOS client follows the versioned protocol in windows-agent/PROTOCOL.md. A relay connection can currently authenticate cryptographically, but no remote-control application messages are implemented or accepted. The existing Veyon Master desktop and Windows Veyon service remain unchanged. The existing Veyon Master desktop and Windows Veyon service remain unchanged.
+The iOS client follows the versioned protocol in windows-agent/PROTOCOL.md. A relay connection can currently authenticate cryptographically. The iOS app can parse and display encrypted JPEG screen frames using the documented 0x12 format, but the Windows agent does not yet capture or send those frames. No remote-control application commands are implemented. The existing Veyon Master desktop and Windows Veyon service remain unchanged. The existing Veyon Master desktop and Windows Veyon service remain unchanged.
 
 ## Build
 
