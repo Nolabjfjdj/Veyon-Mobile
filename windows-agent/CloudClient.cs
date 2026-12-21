@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -121,6 +122,8 @@ internal static class CloudClient
         var sessions = new Dictionary<string, AgentHandshakeState>(StringComparer.Ordinal);
         var sessionLastActivity = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var confirmedSessions = new HashSet<string>(StringComparer.Ordinal);
+        var captureTasks = new Dictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
+        using var sendLock = new SemaphoreSlim(1, 1);
         try
         {
             while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
@@ -189,27 +192,51 @@ internal static class CloudClient
                     if (!sessions.TryGetValue(key, out var state))
                         throw new CryptographicException("Frame reçu pour une session inconnue.");
 
-                    if (confirmedSessions.Contains(key))
-                        throw new InvalidDataException("Aucun message applicatif n'est encore activé.");
+                    if (!confirmedSessions.Contains(key))
+                    {
+                        RelayHandshake.VerifyKeyConfirmation(
+                            state.Codec, data, 0x01, state.TranscriptHash);
+                        sessionLastActivity[key] = DateTimeOffset.UtcNow;
 
-                    RelayHandshake.VerifyKeyConfirmation(
-                        state.Codec, data, 0x01, state.TranscriptHash);
-                    sessionLastActivity[key] = DateTimeOffset.UtcNow;
+                        var confirmation = RelayHandshake.CreateKeyConfirmation(
+                            state.Codec, 0x02, state.TranscriptHash);
+                        try
+                        {
+                            await SendRelayFrameAsync(socket, confirmation, sendLock, cancellationToken);
+                            confirmedSessions.Add(key);
+                        }
+                        finally
+                        {
+                            CryptographicOperations.ZeroMemory(confirmation);
+                        }
+                        continue;
+                    }
 
-                    var confirmation = RelayHandshake.CreateKeyConfirmation(
-                        state.Codec, 0x02, state.TranscriptHash);
+                    var command = state.Codec.Decrypt(data);
                     try
                     {
-                        await socket.SendAsync(
-                            confirmation.AsMemory(),
-                            WebSocketMessageType.Binary,
-                            true,
-                            cancellationToken);
-                        confirmedSessions.Add(key);
+                        if (command.Type != 0x10 || command.Payload.Length != 1)
+                            throw new InvalidDataException("Commande de relais inconnue.");
+                        if (command.Payload[0] == 0x01 && !captureTasks.ContainsKey(key))
+                        {
+                            var captureCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                            captureTasks.Add(key, captureCancellation);
+                            _ = RunScreenStreamAsync(socket, state, sendLock, captureCancellation);
+                        }
+                        else if (command.Payload[0] == 0x00 && captureTasks.Remove(key, out var captureCancellation))
+                        {
+                            captureCancellation.Cancel();
+                            captureCancellation.Dispose();
+                        }
+                        else if (command.Payload[0] is not (0x00 or 0x01))
+                        {
+                            throw new InvalidDataException("Commande de capture invalide.");
+                        }
+                        sessionLastActivity[key] = DateTimeOffset.UtcNow;
                     }
                     finally
                     {
-                        CryptographicOperations.ZeroMemory(confirmation);
+                        CryptographicOperations.ZeroMemory(command.Payload);
                     }
                 }
                 finally
@@ -220,11 +247,84 @@ internal static class CloudClient
         }
         finally
         {
+            foreach (var capture in captureTasks.Values)
+            {
+                capture.Cancel();
+                capture.Dispose();
+            }
+            captureTasks.Clear();
             foreach (var session in sessions.Values)
                 session.Dispose();
             sessions.Clear();
             sessionLastActivity.Clear();
             confirmedSessions.Clear();
+        }
+    }
+
+    private static async Task RunScreenStreamAsync(
+        ClientWebSocket socket,
+        AgentHandshakeState state,
+        SemaphoreSlim sendLock,
+        CancellationTokenSource cancellation)
+    {
+        try
+        {
+            using var process = InteractiveDesktopProcess.Start();
+            var stream = process.Output;
+            var lengthBytes = new byte[4];
+            while (!cancellation.IsCancellationRequested)
+            {
+                await stream.ReadExactlyAsync(lengthBytes, cancellation.Token);
+                var length = BinaryPrimitives.ReadUInt32BigEndian(lengthBytes);
+                if (length is < ScreenFramePayload.HeaderBytes + 4 or > SecureFrameCodec.MaximumPlaintextBytes)
+                    throw new InvalidDataException("Taille de capture invalide.");
+
+                var payload = new byte[checked((int)length)];
+                try
+                {
+                    await stream.ReadExactlyAsync(payload, cancellation.Token);
+                    _ = ScreenFramePayload.Parse(payload);
+                    var encrypted = state.Codec.Encrypt(0x12, payload);
+                    try
+                    {
+                        await SendRelayFrameAsync(socket, encrypted, sendLock, cancellation.Token);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(encrypted);
+                    }
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(payload);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            cancellation.Dispose();
+        }
+    }
+
+    private static async Task SendRelayFrameAsync(
+        ClientWebSocket socket,
+        byte[] frame,
+        SemaphoreSlim sendLock,
+        CancellationToken cancellationToken)
+    {
+        await sendLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (socket.State != WebSocketState.Open)
+                throw new WebSocketException("Le relais n'est plus connecté.");
+            await socket.SendAsync(frame.AsMemory(), WebSocketMessageType.Binary, true, cancellationToken);
+        }
+        finally
+        {
+            sendLock.Release();
         }
     }
 
