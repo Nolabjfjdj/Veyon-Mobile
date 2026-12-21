@@ -303,10 +303,6 @@ internal static class CloudClient
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
         }
-        finally
-        {
-            cancellation.Dispose();
-        }
     }
 
     private static async Task SendRelayFrameAsync(
