@@ -14,6 +14,27 @@ internal sealed record AccountIdentityResult(long AccountId, string PublicKey);
 
 internal static class CloudClient
 {
+    private sealed class CaptureStream : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource cancellation;
+        public Task Completion { get; }
+
+        public CaptureStream(Func<CancellationToken, Task> run, CancellationToken parent)
+        {
+            cancellation = CancellationTokenSource.CreateLinkedTokenSource(parent);
+            Completion = run(cancellation.Token);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            cancellation.Cancel();
+            try { await Completion; }
+            catch (OperationCanceledException) { }
+            catch { }
+            cancellation.Dispose();
+        }
+    }
+
     private static readonly HttpClient Http = new(new HttpClientHandler
     {
         AllowAutoRedirect = false
@@ -122,7 +143,7 @@ internal static class CloudClient
         var sessions = new Dictionary<string, AgentHandshakeState>(StringComparer.Ordinal);
         var sessionLastActivity = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var confirmedSessions = new HashSet<string>(StringComparer.Ordinal);
-        var captureTasks = new Dictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
+        var captureTasks = new Dictionary<string, CaptureStream>(StringComparer.Ordinal);
         using var sendLock = new SemaphoreSlim(1, 1);
         try
         {
@@ -144,10 +165,7 @@ internal static class CloudClient
                         foreach (var staleKey in sessionLastActivity.Where(pair => pair.Value < expiry).Select(pair => pair.Key).ToArray())
                         {
                             if (captureTasks.Remove(staleKey, out var staleCapture))
-                            {
-                                staleCapture.Cancel();
-                                staleCapture.Dispose();
-                            }
+                                await staleCapture.DisposeAsync();
                             sessions[staleKey].Dispose();
                             sessions.Remove(staleKey);
                             sessionLastActivity.Remove(staleKey);
@@ -222,18 +240,24 @@ internal static class CloudClient
                     {
                         if (command.Type != 0x10 || command.Payload.Length != 1)
                             throw new InvalidDataException("Commande de relais inconnue.");
-                        if (command.Payload[0] == 0x01 && !captureTasks.ContainsKey(key))
+                        if (command.Payload[0] == 0x01)
                         {
-                            var captureCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                            captureTasks.Add(key, captureCancellation);
-                            _ = RunScreenStreamAsync(socket, state, sendLock, captureCancellation);
+                            if (captureTasks.TryGetValue(key, out var existing) && existing.Completion.IsCompleted)
+                            {
+                                captureTasks.Remove(key);
+                                await existing.DisposeAsync();
+                            }
+                            if (!captureTasks.ContainsKey(key))
+                                captureTasks.Add(key, new CaptureStream(
+                                    token => RunScreenStreamAsync(socket, state, sendLock, token),
+                                    cancellationToken));
                         }
-                        else if (command.Payload[0] == 0x00 && captureTasks.Remove(key, out var captureCancellation))
+                        else if (command.Payload[0] == 0x00)
                         {
-                            captureCancellation.Cancel();
-                            captureCancellation.Dispose();
+                            if (captureTasks.Remove(key, out var capture))
+                                await capture.DisposeAsync();
                         }
-                        else if (command.Payload[0] is not (0x00 or 0x01))
+                        else
                         {
                             throw new InvalidDataException("Commande de capture invalide.");
                         }
@@ -253,10 +277,7 @@ internal static class CloudClient
         finally
         {
             foreach (var capture in captureTasks.Values)
-            {
-                capture.Cancel();
-                capture.Dispose();
-            }
+                await capture.DisposeAsync();
             captureTasks.Clear();
             foreach (var session in sessions.Values)
                 session.Dispose();
@@ -270,16 +291,16 @@ internal static class CloudClient
         ClientWebSocket socket,
         AgentHandshakeState state,
         SemaphoreSlim sendLock,
-        CancellationTokenSource cancellation)
+        CancellationToken cancellationToken)
     {
         try
         {
             using var process = InteractiveDesktopProcess.Start();
             var stream = process.Output;
             var lengthBytes = new byte[4];
-            while (!cancellation.IsCancellationRequested)
+            while (!cancellationToken.IsCancellationRequested)
             {
-                await stream.ReadExactlyAsync(lengthBytes, cancellation.Token);
+                await stream.ReadExactlyAsync(lengthBytes, cancellationToken);
                 var length = BinaryPrimitives.ReadUInt32BigEndian(lengthBytes);
                 if (length is < ScreenFramePayload.HeaderBytes + 4 or > SecureFrameCodec.MaximumPlaintextBytes)
                     throw new InvalidDataException("Taille de capture invalide.");
@@ -287,12 +308,12 @@ internal static class CloudClient
                 var payload = new byte[checked((int)length)];
                 try
                 {
-                    await stream.ReadExactlyAsync(payload, cancellation.Token);
+                    await stream.ReadExactlyAsync(payload, cancellationToken);
                     _ = ScreenFramePayload.Parse(payload);
                     var encrypted = state.Codec.Encrypt(0x12, payload);
                     try
                     {
-                        await SendRelayFrameAsync(socket, encrypted, sendLock, cancellation.Token);
+                        await SendRelayFrameAsync(socket, encrypted, sendLock, cancellationToken);
                     }
                     finally
                     {
@@ -305,7 +326,7 @@ internal static class CloudClient
                 }
             }
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
     }
