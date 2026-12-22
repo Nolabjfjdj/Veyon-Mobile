@@ -79,7 +79,7 @@ internal sealed class InteractiveDesktopProcess : IDisposable
 
             var executable = Environment.ProcessPath
                 ?? throw new InvalidOperationException("Chemin de l'agent introuvable.");
-            var commandLine = new StringBuilder($"\"{executable}\\\" desktop-host");
+            var commandLine = new StringBuilder($"\"{executable}\" desktop-host");
             var startup = new StartupInfo
             {
                 Size = Marshal.SizeOf<StartupInfo>(),
