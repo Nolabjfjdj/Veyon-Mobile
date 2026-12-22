@@ -162,7 +162,7 @@ internal static class CloudClient
                     if (data.Length >= 2 && data[0] == 0x01 && data[1] == 0x01)
                     {
                         var expiry = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(30);
-                        foreach (var staleKey in sessionLastActivity.Where(pair => pair.Value < expiry).Select(pair => pair.Key).ToArray())
+                        foreach (var staleKey in sessionLastActivity.Where(pair => pair.Value < expiry && (!captureTasks.TryGetValue(pair.Key, out var capture) || capture.Completion.IsCompleted)).Select(pair => pair.Key).ToArray())
                         {
                             if (captureTasks.Remove(staleKey, out var staleCapture))
                                 await staleCapture.DisposeAsync();
